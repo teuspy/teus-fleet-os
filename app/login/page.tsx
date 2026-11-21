@@ -11,7 +11,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState<"login" | "signup">("login");
   const router = useRouter();
   const supabase = createClient();
 
@@ -21,35 +20,25 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      if (mode === "signup") {
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { nombre_completo: email.split("@")[0] },
-          },
-        });
-        if (error) throw error;
-        // Intento loguear inmediatamente (email confirmation está deshabilitado)
-        const { error: loginErr } = await supabase.auth.signInWithPassword({ email, password });
-        if (!loginErr) {
-          router.push("/dashboard");
-          router.refresh();
-          return;
-        }
-        setError("✓ Cuenta creada. Ya podés iniciar sesión.");
-        setMode("login");
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-        if (error) throw error;
-        router.push("/dashboard");
-        router.refresh();
-      }
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) throw error;
+      router.push("/dashboard");
+      router.refresh();
     } catch (err: any) {
-      setError(err.message || "Error inesperado");
+      // Mensaje de error amigable en español
+      const raw = err.message || "Error inesperado";
+      let mensaje = raw;
+      if (raw.toLowerCase().includes("invalid login credentials")) {
+        mensaje = "Email o contraseña incorrectos.";
+      } else if (raw.toLowerCase().includes("email not confirmed")) {
+        mensaje = "Este email aún no fue confirmado. Contactá al administrador.";
+      } else if (raw.toLowerCase().includes("failed to fetch")) {
+        mensaje = "No se pudo conectar con el servidor. Revisá tu conexión e intentá de nuevo.";
+      }
+      setError(mensaje);
     } finally {
       setLoading(false);
     }
@@ -78,12 +67,10 @@ export default function LoginPage() {
         {/* Card */}
         <div className="bg-gradient-to-br from-teus-card to-teus-card-2 border border-teus-border rounded-2xl p-8 shadow-2xl animate-slide-up">
           <h2 className="text-xl font-bold mb-1 text-white">
-            {mode === "login" ? "Iniciar sesión" : "Crear cuenta"}
+            Iniciar sesión
           </h2>
           <p className="text-sm text-teus-text-dim mb-6">
-            {mode === "login"
-              ? "Ingresá a tu panel de flota"
-              : "Registrate para usar TEUS Fleet OS"}
+            Ingresá a tu panel de flota
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -117,7 +104,7 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   minLength={6}
-                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  autoComplete="current-password"
                   placeholder="••••••••"
                   className="w-full bg-teus-bg/50 border border-teus-border rounded-lg px-10 py-3 text-sm text-white placeholder-teus-text-dim/50 focus:outline-none focus:border-teus-accent transition"
                 />
@@ -125,13 +112,7 @@ export default function LoginPage() {
             </div>
 
             {error && (
-              <div
-                className={`text-sm px-3 py-2 rounded-lg border ${
-                  error.startsWith("✓")
-                    ? "bg-teus-accent/10 border-teus-accent/30 text-teus-accent"
-                    : "bg-teus-danger/10 border-teus-danger/30 text-teus-danger"
-                }`}
-              >
+              <div className="text-sm px-3 py-2 rounded-lg border bg-teus-danger/10 border-teus-danger/30 text-teus-danger">
                 {error}
               </div>
             )}
@@ -142,22 +123,14 @@ export default function LoginPage() {
               className="w-full bg-gradient-to-r from-teus-accent to-teus-accent-2 text-teus-bg font-bold py-3 rounded-lg shadow-lg shadow-teus-accent/30 hover:shadow-teus-accent/50 transition-all duration-200 hover:-translate-y-0.5 disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {mode === "login" ? "Ingresar" : "Registrarme"}
+              Ingresar
             </button>
           </form>
 
           <div className="mt-6 pt-6 border-t border-teus-border text-center">
-            <button
-              onClick={() => {
-                setMode(mode === "login" ? "signup" : "login");
-                setError(null);
-              }}
-              className="text-sm text-teus-text-dim hover:text-teus-accent transition"
-            >
-              {mode === "login"
-                ? "¿No tenés cuenta? Registrate"
-                : "¿Ya tenés cuenta? Ingresá"}
-            </button>
+            <p className="text-xs text-teus-text-dim/70">
+              Acceso privado · Sistema interno de TEUS Logistics
+            </p>
           </div>
         </div>
 
