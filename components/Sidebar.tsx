@@ -29,6 +29,7 @@ import {
   Shield,
   UserCog,
   AlertCircle,
+  Database,
 } from "lucide-react";
 
 type NavItem = {
@@ -91,6 +92,7 @@ const navSections: NavSection[] = [
       { href: "/cheques", label: "Cheques Emitidos", icon: CheckSquare, roles: ["admin"] },
       { href: "/gastos-fijos", label: "Gastos Fijos", icon: DollarSign, roles: ["admin"] },
       { href: "/alertas", label: "Alertas", icon: Bell, roles: ["admin"] },
+      { href: "/backup", label: "Respaldo", icon: Database, roles: ["admin"] },
       { href: "/configuracion", label: "Configuración", icon: Settings, roles: ["admin"] },
     ],
   },
