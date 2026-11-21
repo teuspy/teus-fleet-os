@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { Fuel, Loader2, ArrowLeft, Download, CheckCircle, X, Calendar } from "lucide-react";
+import { Fuel, Loader2, ArrowLeft, Download, CheckCircle, X, Calendar, CheckSquare } from "lucide-react";
 import * as XLSX from "xlsx";
 import Link from "next/link";
 
@@ -23,6 +23,7 @@ type ViajeItem = {
   insumos_estacion_detalle: string | null;
   origen: string;
   destino: string;
+  verificado: boolean;
   chofer?: { nombre_completo: string } | null;
   cliente?: { nombre: string } | null;
   vehiculo?: { alias: string | null; chapa: string } | null;
@@ -35,6 +36,7 @@ type RecargaItem = {
   gs_por_litro: number;
   monto_total: number;
   observacion: string | null;
+  verificado: boolean;
   vehiculo?: { alias: string | null; chapa: string } | null;
 };
 
@@ -87,13 +89,13 @@ export default function ArregloProveedorPage() {
     const [provRes, viajesRes, recargasRes] = await Promise.all([
       supabase.from("proveedores").select("*").eq("id", proveedorId).single(),
       supabase.from("viajes")
-        .select("id, fecha, litros, gs_por_litro, costo_combustible, insumos_estacion_monto, insumos_estacion_detalle, origen, destino, chofer:chofer_id(nombre_completo), cliente:cliente_id(nombre), vehiculo:vehiculo_id(alias, chapa)")
+        .select("id, fecha, litros, gs_por_litro, costo_combustible, insumos_estacion_monto, insumos_estacion_detalle, origen, destino, verificado, chofer:chofer_id(nombre_completo), cliente:cliente_id(nombre), vehiculo:vehiculo_id(alias, chapa)")
         .eq("proveedor_combustible_id", proveedorId)
         .is("arreglo_combustible_id", null)
         .is("vehiculo_externo_id", null)
         .order("fecha"),
       supabase.from("recargas_combustible")
-        .select("id, fecha, litros, gs_por_litro, monto_total, observacion, vehiculo:vehiculo_id(alias, chapa)")
+        .select("id, fecha, litros, gs_por_litro, monto_total, observacion, verificado, vehiculo:vehiculo_id(alias, chapa)")
         .eq("proveedor_id", proveedorId)
         .is("arreglo_combustible_id", null)
         .order("fecha"),
@@ -131,6 +133,35 @@ export default function ArregloProveedorPage() {
   const totalInsumos = viajesEnRango.reduce((s, v) => s + (v.insumos_estacion_monto || 0), 0);
   const totalGeneral = totalCombustible + totalInsumos;
   const promedioGsL = totalLitros > 0 ? totalCombustible / totalLitros : 0;
+
+  // Contadores de verificación
+  const totalFilas = viajesEnRango.length + recargasEnRango.length;
+  const totalVerificadas =
+    viajesEnRango.filter(v => v.verificado).length +
+    recargasEnRango.filter(r => r.verificado).length;
+  const porcentajeVerificado = totalFilas > 0 ? Math.round((totalVerificadas / totalFilas) * 100) : 0;
+
+  async function toggleVerificado(id: string, tipo: "viaje" | "recarga", nuevoValor: boolean) {
+    // Optimistic update — cambio la UI al toque sin esperar
+    if (tipo === "viaje") {
+      setViajes(prev => prev.map(v => v.id === id ? { ...v, verificado: nuevoValor } : v));
+    } else {
+      setRecargas(prev => prev.map(r => r.id === id ? { ...r, verificado: nuevoValor } : r));
+    }
+
+    const tabla = tipo === "viaje" ? "viajes" : "recargas_combustible";
+    const { error } = await supabase.from(tabla).update({ verificado: nuevoValor }).eq("id", id);
+
+    if (error) {
+      // Si falla, revierto
+      alert("Error al guardar: " + error.message);
+      if (tipo === "viaje") {
+        setViajes(prev => prev.map(v => v.id === id ? { ...v, verificado: !nuevoValor } : v));
+      } else {
+        setRecargas(prev => prev.map(r => r.id === id ? { ...r, verificado: !nuevoValor } : r));
+      }
+    }
+  }
 
   function setPresetMesActual() {
     const p = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -228,6 +259,8 @@ export default function ArregloProveedorPage() {
       ["Combustible", totalCombustible],
       ["Insumos extra", totalInsumos],
       ["TOTAL A PAGAR", totalGeneral],
+      [""],
+      ["Verificadas", `${totalVerificadas} de ${totalFilas} (${porcentajeVerificado}%)`],
     ];
     const ws1 = XLSX.utils.aoa_to_sheet(resumen);
     ws1["!cols"] = [{ wch: 30 }, { wch: 20 }];
@@ -245,6 +278,7 @@ export default function ArregloProveedorPage() {
       combustible: v.costo_combustible || 0,
       insumos: v.insumos_estacion_monto || 0,
       total: (v.costo_combustible || 0) + (v.insumos_estacion_monto || 0),
+      verificado: v.verificado ? "SI" : "NO",
     }));
     recargasEnRango.forEach(r => items.push({
       tipo: "Recarga suelta",
@@ -257,20 +291,21 @@ export default function ArregloProveedorPage() {
       combustible: r.monto_total || 0,
       insumos: 0,
       total: r.monto_total || 0,
+      verificado: r.verificado ? "SI" : "NO",
     }));
     items.sort((a, b) => a.fecha.localeCompare(b.fecha));
 
     const detalle = [
-      ["Fecha", "Tipo", "Vehículo", "Chofer", "Detalle", "Litros", "Gs/L", "Combustible", "Insumos", "TOTAL"],
+      ["Fecha", "Tipo", "Vehículo", "Chofer", "Detalle", "Litros", "Gs/L", "Combustible", "Insumos", "TOTAL", "Verificado"],
       ...items.map(i => [
         fmtFecha(i.fecha), i.tipo, i.vehiculo, i.chofer, i.detalle,
-        i.litros, i.gsL, i.combustible, i.insumos, i.total,
+        i.litros, i.gsL, i.combustible, i.insumos, i.total, i.verificado,
       ]),
       [],
-      ["", "", "", "", "TOTALES", totalLitros, Math.round(promedioGsL), totalCombustible, totalInsumos, totalGeneral],
+      ["", "", "", "", "TOTALES", totalLitros, Math.round(promedioGsL), totalCombustible, totalInsumos, totalGeneral, ""],
     ];
     const ws2 = XLSX.utils.aoa_to_sheet(detalle);
-    ws2["!cols"] = [{ wch: 12 }, { wch: 14 }, { wch: 22 }, { wch: 22 }, { wch: 30 }, { wch: 10 }, { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 16 }];
+    ws2["!cols"] = [{ wch: 12 }, { wch: 14 }, { wch: 22 }, { wch: 22 }, { wch: 30 }, { wch: 10 }, { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 16 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(wb, ws2, "Detalle");
 
     const fname = `Arreglo-${nombreProv.replace(/[^a-zA-Z0-9]/g, "_")}-${desde}-al-${hasta}.xlsx`;
@@ -323,7 +358,7 @@ export default function ArregloProveedorPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-4 gap-4 mb-4">
         <div className="bg-teus-card_light border border-teus-border_light rounded-xl p-4 shadow-card">
           <div className="text-xs uppercase font-bold text-teus-text_muted">Litros</div>
           <div className="text-2xl font-black text-teus-text_dark">{totalLitros.toLocaleString("es-PY")}</div>
@@ -342,6 +377,37 @@ export default function ArregloProveedorPage() {
           {totalInsumos > 0 && <div className="text-[10px] opacity-90 mt-0.5">+ {fmtGs(totalInsumos)} en insumos</div>}
         </div>
       </div>
+
+      {/* BARRA DE VERIFICACIÓN */}
+      {totalFilas > 0 && (
+        <div className="bg-gradient-to-r from-pink-50 to-pink-100 border border-pink-300 rounded-xl p-4 mb-6 shadow-card">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-3">
+              <CheckSquare className="w-6 h-6 text-pink-600" />
+              <div>
+                <div className="text-xs uppercase font-bold text-pink-700">Verificación de líneas</div>
+                <div className="text-lg font-black text-pink-900">
+                  {totalVerificadas} de {totalFilas} verificadas
+                  <span className="text-sm font-bold text-pink-600 ml-2">({porcentajeVerificado}%)</span>
+                </div>
+              </div>
+            </div>
+            <div className="flex-1 min-w-[200px] max-w-md">
+              <div className="h-3 bg-white border border-pink-300 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-pink-400 to-pink-600 transition-all"
+                  style={{ width: `${porcentajeVerificado}%` }}
+                />
+              </div>
+              <div className="text-[10px] text-pink-700 mt-1">
+                {totalVerificadas === totalFilas && totalFilas > 0
+                  ? "🎉 ¡Todo verificado! Listo para cerrar el arreglo."
+                  : `Faltan ${totalFilas - totalVerificadas} línea${totalFilas - totalVerificadas !== 1 ? "s" : ""} por verificar`}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex gap-3 mb-6">
         <button
@@ -383,6 +449,7 @@ export default function ArregloProveedorPage() {
                   <th className="text-right p-3 font-bold">Combustible</th>
                   <th className="text-right p-3 font-bold">Insumos</th>
                   <th className="text-right p-3 font-bold">TOTAL</th>
+                  <th className="text-center p-3 font-bold text-pink-700 bg-pink-50">Verificado</th>
                 </tr>
               </thead>
               <tbody>
@@ -396,6 +463,7 @@ export default function ArregloProveedorPage() {
                     combustible: v.costo_combustible || 0,
                     insumos: v.insumos_estacion_monto || 0,
                     total: (v.costo_combustible || 0) + (v.insumos_estacion_monto || 0),
+                    verificado: v.verificado,
                   })),
                   ...recargasEnRango.map(r => ({
                     id: r.id, tipo: "recarga" as const, fecha: r.fecha,
@@ -406,11 +474,19 @@ export default function ArregloProveedorPage() {
                     combustible: r.monto_total || 0,
                     insumos: 0,
                     total: r.monto_total || 0,
+                    verificado: r.verificado,
                   })),
                 ]
                   .sort((a, b) => a.fecha.localeCompare(b.fecha))
                   .map(i => (
-                    <tr key={i.id} className="border-t border-teus-border_light hover:bg-teus-bg_soft/50">
+                    <tr
+                      key={i.id}
+                      className={`border-t transition ${
+                        i.verificado
+                          ? "bg-pink-200 hover:bg-pink-300 border-pink-300"
+                          : "border-teus-border_light hover:bg-teus-bg_soft/50"
+                      }`}
+                    >
                       <td className="p-3">{fmtFecha(i.fecha)}</td>
                       <td className="p-3">
                         {i.tipo === "viaje" ? (
@@ -435,6 +511,16 @@ export default function ArregloProveedorPage() {
                       <td className="p-3 text-right font-bold text-amber-800">{fmtGs(i.combustible)}</td>
                       <td className="p-3 text-right text-amber-800">{i.insumos > 0 ? fmtGs(i.insumos) : "-"}</td>
                       <td className="p-3 text-right font-black text-amber-900">{fmtGs(i.total)}</td>
+                      <td className="p-3 text-center bg-pink-50/40">
+                        <label className="inline-flex items-center justify-center cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={i.verificado}
+                            onChange={(e) => toggleVerificado(i.id, i.tipo, e.target.checked)}
+                            className="w-5 h-5 accent-pink-600 cursor-pointer"
+                          />
+                        </label>
+                      </td>
                     </tr>
                   ))}
               </tbody>
@@ -446,6 +532,9 @@ export default function ArregloProveedorPage() {
                   <td className="p-3 text-right font-black text-amber-900">{fmtGs(totalCombustible)}</td>
                   <td className="p-3 text-right font-black text-amber-900">{fmtGs(totalInsumos)}</td>
                   <td className="p-3 text-right font-black text-amber-900 text-lg">{fmtGs(totalGeneral)}</td>
+                  <td className="p-3 text-center font-black text-pink-700 bg-pink-100">
+                    {totalVerificadas}/{totalFilas}
+                  </td>
                 </tr>
               </tfoot>
             </table>
@@ -470,6 +559,12 @@ export default function ArregloProveedorPage() {
                 Total: <b className="text-lg">{fmtGs(totalGeneral)}</b>
               </div>
             </div>
+            {totalVerificadas < totalFilas && (
+              <div className="bg-pink-50 border border-pink-300 rounded-lg p-3 mb-4 text-sm text-pink-900">
+                ⚠️ <strong>Atención:</strong> Todavía tenés <b>{totalFilas - totalVerificadas}</b> línea{totalFilas - totalVerificadas !== 1 ? "s" : ""} sin verificar.
+                Podés cerrar igual, pero conviene revisarlas antes.
+              </div>
+            )}
             <div className="space-y-3">
               <div>
                 <label className="text-xs font-bold text-teus-text_dark uppercase">Fecha del pago</label>
