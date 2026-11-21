@@ -86,6 +86,11 @@ const ESTADOS: Record<string, { label: string; classes: string }> = {
   cobrado: { label: "Cobrado", classes: "bg-teus-success-light text-teus-success" },
   cancelado: { label: "Cancelado", classes: "bg-teus-danger-light text-teus-danger" },
 };
+// Mapeo de aliados externos (lo que se guarda en vehiculo_externo_id → cómo se muestra)
+const ALIADOS: Record<string, { label: string; classes: string }> = {
+  TL: { label: "🤝 DAVID", classes: "bg-orange-100 text-orange-800 border border-orange-300" },
+  ELVIO: { label: "🤝 ELVIO", classes: "bg-amber-100 text-amber-800 border border-amber-300" },
+};
 const TIPOS_INGRESO_EXTRA = [
   { valor: "estadia", label: "🕐 Estadía" },
   { valor: "reintegro", label: "🛣️ Reintegro peaje" },
@@ -223,11 +228,20 @@ export default function ViajesPage() {
   }, [searchParams, router, supabase]);
 
   const filtered = useMemo(() => viajes.filter(v => {
-    if (filterEquipo && v.vehiculo_id !== filterEquipo) return false;
+    if (filterEquipo) {
+      // Si es un aliado externo (empieza con "ext_")
+      if (filterEquipo.startsWith("ext_")) {
+        const aliadoId = filterEquipo.substring(4); // "TL" o "ELVIO"
+        if (v.vehiculo_externo_id !== aliadoId) return false;
+      } else {
+        // Es un equipo propio
+        if (v.vehiculo_id !== filterEquipo) return false;
+      }
+    }
     if (filterEstado && v.estado !== filterEstado) return false;
     if (search) {
       const q = search.toLowerCase();
-      const searchStr = `${v.vehiculo?.nombre_equipo || ""} ${v.chofer?.nombre_completo || ""} ${v.cliente?.nombre || ""} ${v.cliente_final?.nombre || ""} ${v.nro_contenedor || ""} ${v.factura?.nro_factura || ""} ${v.hoja?.numero || ""} ${v.origen} ${v.destino}`.toLowerCase();
+      const searchStr = `${v.vehiculo?.nombre_equipo || ""} ${v.chofer?.nombre_completo || ""} ${v.chofer_externo_nombre || ""} ${v.cliente?.nombre || ""} ${v.cliente_final?.nombre || ""} ${v.nro_contenedor || ""} ${v.factura?.nro_factura || ""} ${v.hoja?.numero || ""} ${v.origen} ${v.destino}`.toLowerCase();
       if (!searchStr.includes(q)) return false;
     }
     return true;
@@ -314,6 +328,8 @@ export default function ViajesPage() {
           <select value={filterEquipo} onChange={(e) => setFilterEquipo(e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
             <option value="">Todos los equipos</option>
             {vehiculos.map(v => <option key={v.id} value={v.id}>{v.nombre_equipo}</option>)}
+            <option value="ext_TL">🤝 David (TL)</option>
+            <option value="ext_ELVIO">🤝 Elvio</option>
           </select>
           <select value={filterEstado} onChange={(e) => setFilterEstado(e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
             <option value="">Todos los estados</option>
@@ -376,6 +392,7 @@ export default function ViajesPage() {
                   const modificadorEsCoord =
                     modificador?.rol === "coordinador" &&
                     v.modificado_por !== v.creado_por;
+                  const aliado = v.vehiculo_externo_id && ALIADOS[v.vehiculo_externo_id];
                   return (
                     <tr key={v.id} className="border-b border-teus-border_light/60 hover:bg-teus-hover_light transition">
                       <td className="px-3 py-3 text-teus-text_dark font-semibold text-xs whitespace-nowrap">
@@ -397,8 +414,25 @@ export default function ViajesPage() {
                           )}
                         </div>
                       </td>
-                      <td className="px-3 py-3 font-bold text-teus-text_dark">{v.vehiculo?.nombre_equipo || "—"}</td>
-                      <td className="px-3 py-3 text-xs text-teus-text_muted">{v.chofer?.nombre_completo || "—"}</td>
+                      <td className="px-3 py-3 font-bold text-teus-text_dark">
+                        {aliado ? (
+                          <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded ${aliado.classes}`}>
+                            {aliado.label}
+                          </span>
+                        ) : (
+                          v.vehiculo?.nombre_equipo || "—"
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-teus-text_muted">
+                        {v.chofer_externo_nombre ? (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="text-teus-text_dark font-semibold">{v.chofer_externo_nombre}</span>
+                            <span className="text-[9px] bg-gray-200 text-gray-700 px-1 py-0.5 rounded font-bold">EXT</span>
+                          </div>
+                        ) : (
+                          v.chofer?.nombre_completo || "—"
+                        )}
+                      </td>
                       <td className="px-3 py-3 text-xs text-teus-text_dark font-semibold">
                         {v.cliente?.nombre || "—"}
                         {isAdmin && v.cliente_final?.nombre && (
@@ -460,6 +494,13 @@ export default function ViajesPage() {
         <span className="inline-flex items-center gap-1 text-[10px] text-teus-text_muted">
           <span className="inline-block px-1.5 py-0.5 bg-blue-100 text-blue-800 border border-blue-300 rounded-full font-bold">HR-xxx</span>
           = hoja de ruta vinculada
+        </span>
+        <span className="inline-flex items-center gap-1 text-[10px] text-teus-text_muted">
+          <span className="mx-2">·</span>
+          <span className="inline-block px-1.5 py-0.5 bg-orange-100 text-orange-800 border border-orange-300 rounded font-bold">🤝 DAVID</span>
+          /
+          <span className="inline-block px-1.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-300 rounded font-bold">🤝 ELVIO</span>
+          = viaje con aliado externo
         </span>
         {isAdmin && (
           <span className="inline-flex items-center gap-1 text-[10px] text-teus-text_muted">
