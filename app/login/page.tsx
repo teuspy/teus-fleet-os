@@ -56,7 +56,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
+    <div className="min-h-screen flex items-center justify-center px-4 bg-gradient-to-br from-teus-bg via-teus-bg-2 to-teus-bg">
       <div className="w-full max-w-md animate-fade-in">
         {/* Logo */}
         <div className="text-center mb-8">
@@ -77,7 +77,7 @@ export default function LoginPage() {
 
         {/* Card */}
         <div className="bg-gradient-to-br from-teus-card to-teus-card-2 border border-teus-border rounded-2xl p-8 shadow-2xl animate-slide-up">
-          <h2 className="text-xl font-bold mb-1">
+          <h2 className="text-xl font-bold mb-1 text-white">
             {mode === "login" ? "Iniciar sesión" : "Crear cuenta"}
           </h2>
           <p className="text-sm text-teus-text-dim mb-6">
