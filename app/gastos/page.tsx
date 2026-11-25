@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Plus, Edit2, Trash2, X, DollarSign, Search, Loader2, Calendar, TrendingDown, Truck } from "lucide-react";
+import { Plus, Edit2, Trash2, X, DollarSign, Search, Loader2, Calendar, TrendingDown, Truck, CheckSquare } from "lucide-react";
 
 type Vehiculo = { id: string; nombre_equipo: string; tipo: string; chapa: string; alias: string | null };
 type Chofer = { id: string; nombre_completo: string };
@@ -22,6 +22,7 @@ type Gasto = {
   monto: number;
   tipo_mtto: "Planificado" | "Imprevisto" | "N/A" | null;
   observacion: string | null;
+  verificado: boolean;
   vehiculo?: Vehiculo | null;
   proveedor?: Proveedor | null;
   chofer?: Chofer | null;
@@ -60,6 +61,7 @@ export default function GastosPage() {
   const [filterEquipo, setFilterEquipo] = useState<string>("");
   const [filterTipo, setFilterTipo] = useState<string>("");
   const [filterAplicaA, setFilterAplicaA] = useState<string>("");
+  const [filterProveedor, setFilterProveedor] = useState<string>("");
 
   async function loadData() {
     setLoading(true);
@@ -87,13 +89,14 @@ export default function GastosPage() {
     if (filterEquipo && g.vehiculo?.alias !== filterEquipo) return false;
     if (filterTipo && g.tipo_gasto !== filterTipo) return false;
     if (filterAplicaA && g.aplica_a !== filterAplicaA) return false;
+    if (filterProveedor && g.proveedor_id !== filterProveedor) return false;
     if (search) {
       const q = search.toLowerCase();
       const s = `${g.vehiculo?.alias || ""} ${g.vehiculo?.nombre_equipo || ""} ${g.proveedor?.nombre || ""} ${g.tipo_gasto} ${g.concepto || ""} ${g.nro_factura || ""}`.toLowerCase();
       if (!s.includes(q)) return false;
     }
     return true;
-  }), [gastos, filterEquipo, filterTipo, filterAplicaA, search]);
+  }), [gastos, filterEquipo, filterTipo, filterAplicaA, filterProveedor, search]);
 
   const totales = useMemo(() => {
     const total = filtered.reduce((s, g) => s + (g.monto || 0), 0);
@@ -102,6 +105,21 @@ export default function GastosPage() {
     const topTipo = Object.entries(porTipo).sort((a, b) => b[1] - a[1])[0];
     return { total, cantidad: filtered.length, topTipo };
   }, [filtered]);
+
+  // Contador de verificación
+  const totalVerificadas = filtered.filter(g => g.verificado).length;
+  const porcentajeVerificado = filtered.length > 0 ? Math.round((totalVerificadas / filtered.length) * 100) : 0;
+
+  async function toggleVerificado(id: string, nuevoValor: boolean) {
+    // Optimistic update
+    setGastos(prev => prev.map(g => g.id === id ? { ...g, verificado: nuevoValor } : g));
+    const { error } = await supabase.from("gastos").update({ verificado: nuevoValor }).eq("id", id);
+    if (error) {
+      alert("Error al guardar: " + error.message);
+      // Revertir
+      setGastos(prev => prev.map(g => g.id === id ? { ...g, verificado: !nuevoValor } : g));
+    }
+  }
 
   async function deleteGasto(g: Gasto) {
     if (!confirm(`¿Eliminar este gasto?\n${g.tipo_gasto} - ${fmtGs(g.monto)}\n\nEsta acción no se puede deshacer.`)) return;
@@ -157,6 +175,10 @@ export default function GastosPage() {
             <option value="">Todos los tipos</option>
             {tiposGasto.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
           </select>
+          <select value={filterProveedor} onChange={(e) => setFilterProveedor(e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
+            <option value="">Todos los proveedores</option>
+            {proveedores.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+          </select>
         </div>
       </div>
 
@@ -187,6 +209,42 @@ export default function GastosPage() {
         </div>
       </div>
 
+      {/* BARRA DE VERIFICACIÓN */}
+      {filtered.length > 0 && (
+        <div className="bg-gradient-to-r from-pink-50 to-pink-100 border border-pink-300 rounded-xl p-4 mb-4 shadow-card">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-3">
+              <CheckSquare className="w-6 h-6 text-pink-600" />
+              <div>
+                <div className="text-xs uppercase font-bold text-pink-700">Verificación de gastos</div>
+                <div className="text-lg font-black text-pink-900">
+                  {totalVerificadas} de {filtered.length} verificados
+                  <span className="text-sm font-bold text-pink-600 ml-2">({porcentajeVerificado}%)</span>
+                </div>
+              </div>
+            </div>
+            <div className="flex-1 min-w-[200px] max-w-md">
+              <div className="h-3 bg-white border border-pink-300 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-pink-400 to-pink-600 transition-all"
+                  style={{ width: `${porcentajeVerificado}%` }}
+                />
+              </div>
+              <div className="text-[10px] text-pink-700 mt-1">
+                {totalVerificadas === filtered.length && filtered.length > 0
+                  ? "🎉 ¡Todos los gastos verificados!"
+                  : `Faltan ${filtered.length - totalVerificadas} gasto${filtered.length - totalVerificadas !== 1 ? "s" : ""} por verificar`}
+                {filterProveedor && (
+                  <span className="ml-2 text-pink-900 font-bold">
+                    · Filtrado por {proveedores.find(p => p.id === filterProveedor)?.nombre || "proveedor"}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="bg-teus-card_light border border-teus-border_light rounded-xl overflow-hidden shadow-card">
         {loading ? (
           <div className="p-12 text-center text-teus-text_muted"><Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-teus-accent" />Cargando...</div>
@@ -208,13 +266,22 @@ export default function GastosPage() {
                   <th className="px-3 py-3 font-bold">Tipo</th>
                   <th className="px-3 py-3 font-bold">Concepto</th>
                   <th className="px-3 py-3 font-bold">Proveedor</th>
+                  <th className="px-3 py-3 font-bold">N° Factura</th>
                   <th className="px-3 py-3 font-bold text-right">Monto</th>
+                  <th className="px-3 py-3 font-bold text-center text-pink-700 bg-pink-50">Verificado</th>
                   <th className="px-3 py-3 font-bold text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((g) => (
-                  <tr key={g.id} className="border-b border-teus-border_light/60 hover:bg-teus-hover_light transition">
+                  <tr
+                    key={g.id}
+                    className={`border-b transition ${
+                      g.verificado
+                        ? "bg-pink-200 hover:bg-pink-300 border-pink-300"
+                        : "border-teus-border_light/60 hover:bg-teus-hover_light"
+                    }`}
+                  >
                     <td className="px-3 py-3 text-teus-text_dark font-semibold text-xs whitespace-nowrap">{(() => { const [y,m,d] = g.fecha.split("T")[0].split("-"); return `${d}/${m}`; })()}</td>
                     <td className="px-3 py-3 font-bold text-teus-text_dark">{g.vehiculo?.alias || g.vehiculo?.nombre_equipo || "—"}</td>
                     <td className="px-3 py-3">
@@ -225,7 +292,18 @@ export default function GastosPage() {
                     <td className="px-3 py-3 text-xs text-teus-text_dark font-semibold">{g.tipo_gasto}</td>
                     <td className="px-3 py-3 text-xs text-teus-text_muted truncate max-w-[200px]" title={g.concepto || ""}>{g.concepto || "—"}</td>
                     <td className="px-3 py-3 text-xs text-teus-text_muted">{g.proveedor?.nombre || "—"}</td>
+                    <td className="px-3 py-3 text-xs font-mono text-teus-text_muted">{g.nro_factura || "—"}</td>
                     <td className="px-3 py-3 text-right font-bold text-teus-danger whitespace-nowrap">{fmtGsShort(g.monto)}</td>
+                    <td className="px-3 py-3 text-center bg-pink-50/40">
+                      <label className="inline-flex items-center justify-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={g.verificado}
+                          onChange={(e) => toggleVerificado(g.id, e.target.checked)}
+                          className="w-5 h-5 accent-pink-600 cursor-pointer"
+                        />
+                      </label>
+                    </td>
                     <td className="px-3 py-3 text-right">
                       <div className="inline-flex gap-1">
                         <button onClick={() => { setEditing(g); setShowModal(true); }} className="p-1.5 rounded-lg hover:bg-teus-accent/10 text-teus-text_muted hover:text-teus-accent transition" title="Editar"><Edit2 className="w-4 h-4" /></button>
@@ -240,7 +318,16 @@ export default function GastosPage() {
         )}
       </div>
 
-      <div className="text-xs text-teus-text_soft mt-4 px-1">Mostrando {filtered.length} gastos · {MESES_ES[month-1]} {year}</div>
+      <div className="text-xs text-teus-text_soft mt-4 px-1 flex items-center gap-3 flex-wrap">
+        <span>Mostrando {filtered.length} gastos · {MESES_ES[month-1]} {year}</span>
+        {filtered.length > 0 && (
+          <span className="inline-flex items-center gap-1 text-[10px] text-teus-text_muted">
+            <span className="mx-2">·</span>
+            <span className="inline-block px-1.5 py-0.5 bg-pink-200 text-pink-800 border border-pink-300 rounded-full font-bold">rosa</span>
+            = gasto verificado / conciliado con proveedor
+          </span>
+        )}
+      </div>
 
       {showModal && <GastoModal gasto={editing} vehiculos={vehiculos} choferes={choferes} proveedores={proveedores} tiposGasto={tiposGasto} onClose={() => setShowModal(false)} onSaved={() => { setShowModal(false); loadData(); }} />}
     </div>
