@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Plus, Edit2, Trash2, X, DollarSign, Search, Loader2, Calendar, TrendingDown, Truck, CheckSquare } from "lucide-react";
+import { Plus, Edit2, Trash2, X, DollarSign, Search, Loader2, Calendar, TrendingDown, Truck, CheckSquare, Square } from "lucide-react";
 
 type Vehiculo = { id: string; nombre_equipo: string; tipo: string; chapa: string; alias: string | null };
 type Chofer = { id: string; nombre_completo: string };
@@ -45,8 +45,9 @@ function fmtGsShort(n: number) {
 export default function GastosPage() {
   const supabase = createClient();
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  // 0 = "Todos los meses" / "Todos los años"
+  const [year, setYear] = useState<number>(now.getFullYear());
+  const [month, setMonth] = useState<number>(now.getMonth() + 1);
 
   const [gastos, setGastos] = useState<Gasto[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
@@ -63,19 +64,59 @@ export default function GastosPage() {
   const [filterAplicaA, setFilterAplicaA] = useState<string>("");
   const [filterProveedor, setFilterProveedor] = useState<string>("");
 
+  // Modo verificación OFF por defecto. No se recuerda entre sesiones.
+  const [modoVerificacion, setModoVerificacion] = useState(false);
+
+  // Etiqueta para el período
+  const periodoLabel = useMemo(() => {
+    const mes = month === 0 ? "Todos los meses" : MESES_ES[month - 1];
+    const anio = year === 0 ? "todos los años" : year.toString();
+    return `${mes} · ${anio}`;
+  }, [month, year]);
+
   async function loadData() {
     setLoading(true);
-    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
-    const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+
+    // Construir rango de fechas dinámicamente según mes/año
+    let query = supabase
+      .from("gastos")
+      .select("*, vehiculo:vehiculo_id(id, nombre_equipo, tipo, chapa, alias), proveedor:proveedor_id(id, nombre, tipo), chofer:chofer_id(id, nombre_completo)")
+      .order("fecha", { ascending: false });
+
+    if (month !== 0 && year !== 0) {
+      // Mes específico de año específico
+      const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
+      const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+      query = query.gte("fecha", startDate).lte("fecha", endDate);
+    } else if (month === 0 && year !== 0) {
+      // Todos los meses de un año específico
+      const startDate = `${year}-01-01`;
+      const endDate = `${year}-12-31`;
+      query = query.gte("fecha", startDate).lte("fecha", endDate);
+    } else if (month !== 0 && year === 0) {
+      // Un mes específico de todos los años (poco común pero posible)
+      // Se filtrará client-side por mes
+    }
+    // Si ambos son 0 = traer TODO sin filtro de fecha
 
     const [{ data: gastosData }, { data: vehData }, { data: chofData }, { data: provData }, { data: tgData }] = await Promise.all([
-      supabase.from("gastos").select("*, vehiculo:vehiculo_id(id, nombre_equipo, tipo, chapa, alias), proveedor:proveedor_id(id, nombre, tipo), chofer:chofer_id(id, nombre_completo)").gte("fecha", startDate).lte("fecha", endDate).order("fecha", { ascending: false }),
+      query,
       supabase.from("vehiculos").select("id, nombre_equipo, tipo, chapa, alias").eq("activo", true).order("alias"),
       supabase.from("choferes").select("id, nombre_completo").eq("activo", true).order("nombre_completo"),
       supabase.from("proveedores").select("id, nombre, tipo").eq("activo", true).order("nombre"),
       supabase.from("tipos_gasto").select("id, nombre").eq("activo", true).order("nombre"),
     ]);
-    if (gastosData) setGastos(gastosData as Gasto[]);
+
+    let gastosFinal = (gastosData as Gasto[]) || [];
+    // Si year=0 y month!=0, filtrar client-side por mes
+    if (year === 0 && month !== 0) {
+      gastosFinal = gastosFinal.filter(g => {
+        const m = parseInt(g.fecha.split("T")[0].split("-")[1]);
+        return m === month;
+      });
+    }
+
+    setGastos(gastosFinal);
     if (vehData) setVehiculos(vehData as Vehiculo[]);
     if (chofData) setChoferes(chofData as Chofer[]);
     if (provData) setProveedores(provData as Proveedor[]);
@@ -92,7 +133,7 @@ export default function GastosPage() {
     if (filterProveedor && g.proveedor_id !== filterProveedor) return false;
     if (search) {
       const q = search.toLowerCase();
-      const s = `${g.vehiculo?.alias || ""} ${g.vehiculo?.nombre_equipo || ""} ${g.proveedor?.nombre || ""} ${g.tipo_gasto} ${g.concepto || ""} ${g.nro_factura || ""}`.toLowerCase();
+      const s = `${g.vehiculo?.alias || ""} ${g.vehiculo?.nombre_equipo || ""} ${g.proveedor?.nombre || ""} ${g.tipo_gasto} ${g.concepto || ""} ${g.nro_factura || ""} ${g.observacion || ""}`.toLowerCase();
       if (!s.includes(q)) return false;
     }
     return true;
@@ -106,7 +147,7 @@ export default function GastosPage() {
     return { total, cantidad: filtered.length, topTipo };
   }, [filtered]);
 
-  // Contador de verificación
+  // Contador de verificación (solo relevante si el modo está activo)
   const totalVerificadas = filtered.filter(g => g.verificado).length;
   const porcentajeVerificado = filtered.length > 0 ? Math.round((totalVerificadas / filtered.length) * 100) : 0;
 
@@ -147,11 +188,26 @@ export default function GastosPage() {
           <Calendar className="w-4 h-4 text-teus-accent" />
           <span className="text-xs font-bold text-teus-text_muted uppercase tracking-wider">Período:</span>
           <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark font-semibold focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
+            <option value={0}>Todos los meses</option>
             {MESES_ES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
           </select>
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark font-semibold focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
+            <option value={0}>Todos los años</option>
             {[2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}
           </select>
+          {/* Toggle Modo verificación */}
+          <button
+            onClick={() => setModoVerificacion(v => !v)}
+            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-bold border transition-all ${
+              modoVerificacion
+                ? "bg-pink-200 border-pink-400 text-pink-900 shadow-sm"
+                : "bg-white border-teus-border_light text-teus-text_muted hover:bg-pink-50 hover:border-pink-300 hover:text-pink-700"
+            }`}
+            title={modoVerificacion ? "Desactivar modo verificación" : "Activar modo verificación (para conciliar con proveedores)"}
+          >
+            {modoVerificacion ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+            Modo verificación
+          </button>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative">
@@ -185,7 +241,7 @@ export default function GastosPage() {
       <div className="grid grid-cols-3 gap-4 mb-4">
         <div className="bg-teus-card_light border border-teus-border_light rounded-2xl p-4 shadow-card">
           <div className="flex items-start justify-between mb-2">
-            <div className="text-[10px] text-teus-text_muted uppercase tracking-[1.5px] font-bold">Total del mes</div>
+            <div className="text-[10px] text-teus-text_muted uppercase tracking-[1.5px] font-bold">Total del período</div>
             <div className="w-8 h-8 rounded-lg bg-teus-danger-light flex items-center justify-center"><TrendingDown className="w-4 h-4 text-teus-danger" /></div>
           </div>
           <div className="text-2xl font-black tracking-tight text-teus-danger">{fmtGsShort(totales.total)}</div>
@@ -209,9 +265,9 @@ export default function GastosPage() {
         </div>
       </div>
 
-      {/* BARRA DE VERIFICACIÓN */}
-      {filtered.length > 0 && (
-        <div className="bg-gradient-to-r from-pink-50 to-pink-100 border border-pink-300 rounded-xl p-4 mb-4 shadow-card">
+      {/* BARRA DE VERIFICACIÓN — solo si el modo está activo */}
+      {modoVerificacion && filtered.length > 0 && (
+        <div className="bg-gradient-to-r from-pink-50 to-pink-100 border border-pink-300 rounded-xl p-4 mb-4 shadow-card animate-fade-in">
           <div className="flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-center gap-3">
               <CheckSquare className="w-6 h-6 text-pink-600" />
@@ -252,7 +308,7 @@ export default function GastosPage() {
           <div className="p-16 text-center">
             <DollarSign className="w-12 h-12 text-teus-text_soft mx-auto mb-3" />
             <div className="text-teus-text_muted text-sm mb-4">
-              {gastos.length === 0 ? `Aún no hay gastos cargados para ${MESES_ES[month-1]} ${year}` : "No hay gastos que coincidan con los filtros"}
+              {gastos.length === 0 ? `Aún no hay gastos cargados para ${periodoLabel}` : "No hay gastos que coincidan con los filtros"}
             </div>
           </div>
         ) : (
@@ -268,7 +324,7 @@ export default function GastosPage() {
                   <th className="px-3 py-3 font-bold">Proveedor</th>
                   <th className="px-3 py-3 font-bold">N° Factura</th>
                   <th className="px-3 py-3 font-bold text-right">Monto</th>
-                  <th className="px-3 py-3 font-bold text-center text-pink-700 bg-pink-50">Verificado</th>
+                  {modoVerificacion && <th className="px-3 py-3 font-bold text-center text-pink-700 bg-pink-50">Verificado</th>}
                   <th className="px-3 py-3 font-bold text-right">Acciones</th>
                 </tr>
               </thead>
@@ -277,12 +333,20 @@ export default function GastosPage() {
                   <tr
                     key={g.id}
                     className={`border-b transition ${
-                      g.verificado
+                      modoVerificacion && g.verificado
                         ? "bg-pink-200 hover:bg-pink-300 border-pink-300"
                         : "border-teus-border_light/60 hover:bg-teus-hover_light"
                     }`}
                   >
-                    <td className="px-3 py-3 text-teus-text_dark font-semibold text-xs whitespace-nowrap">{(() => { const [y,m,d] = g.fecha.split("T")[0].split("-"); return `${d}/${m}`; })()}</td>
+                    <td className="px-3 py-3 text-teus-text_dark font-semibold text-xs whitespace-nowrap">
+                      {(() => {
+                        const [y, m, d] = g.fecha.split("T")[0].split("-");
+                        // Si estamos viendo "todos los años" mostramos año también
+                        return (year === 0 || month === 0)
+                          ? `${d}/${m}/${y.slice(2)}`
+                          : `${d}/${m}`;
+                      })()}
+                    </td>
                     <td className="px-3 py-3 font-bold text-teus-text_dark">{g.vehiculo?.alias || g.vehiculo?.nombre_equipo || "—"}</td>
                     <td className="px-3 py-3">
                       {g.aplica_a && (
@@ -294,16 +358,18 @@ export default function GastosPage() {
                     <td className="px-3 py-3 text-xs text-teus-text_muted">{g.proveedor?.nombre || "—"}</td>
                     <td className="px-3 py-3 text-xs font-mono text-teus-text_muted">{g.nro_factura || "—"}</td>
                     <td className="px-3 py-3 text-right font-bold text-teus-danger whitespace-nowrap">{fmtGsShort(g.monto)}</td>
-                    <td className="px-3 py-3 text-center bg-pink-50/40">
-                      <label className="inline-flex items-center justify-center cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={g.verificado}
-                          onChange={(e) => toggleVerificado(g.id, e.target.checked)}
-                          className="w-5 h-5 accent-pink-600 cursor-pointer"
-                        />
-                      </label>
-                    </td>
+                    {modoVerificacion && (
+                      <td className="px-3 py-3 text-center bg-pink-50/40">
+                        <label className="inline-flex items-center justify-center cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={g.verificado}
+                            onChange={(e) => toggleVerificado(g.id, e.target.checked)}
+                            className="w-5 h-5 accent-pink-600 cursor-pointer"
+                          />
+                        </label>
+                      </td>
+                    )}
                     <td className="px-3 py-3 text-right">
                       <div className="inline-flex gap-1">
                         <button onClick={() => { setEditing(g); setShowModal(true); }} className="p-1.5 rounded-lg hover:bg-teus-accent/10 text-teus-text_muted hover:text-teus-accent transition" title="Editar"><Edit2 className="w-4 h-4" /></button>
@@ -319,8 +385,8 @@ export default function GastosPage() {
       </div>
 
       <div className="text-xs text-teus-text_soft mt-4 px-1 flex items-center gap-3 flex-wrap">
-        <span>Mostrando {filtered.length} gastos · {MESES_ES[month-1]} {year}</span>
-        {filtered.length > 0 && (
+        <span>Mostrando {filtered.length} gastos · {periodoLabel}</span>
+        {modoVerificacion && filtered.length > 0 && (
           <span className="inline-flex items-center gap-1 text-[10px] text-teus-text_muted">
             <span className="mx-2">·</span>
             <span className="inline-block px-1.5 py-0.5 bg-pink-200 text-pink-800 border border-pink-300 rounded-full font-bold">rosa</span>
