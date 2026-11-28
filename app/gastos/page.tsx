@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Plus, Edit2, Trash2, X, DollarSign, Search, Loader2, Calendar, TrendingDown, Truck, CheckSquare, Square } from "lucide-react";
+import { Plus, Edit2, Trash2, X, DollarSign, Search, Loader2, Calendar, TrendingDown, Truck, CheckSquare, Square, Tags } from "lucide-react";
 
 type Vehiculo = { id: string; nombre_equipo: string; tipo: string; chapa: string; alias: string | null };
 type Chofer = { id: string; nombre_completo: string };
 type Proveedor = { id: string; nombre: string; tipo: string | null };
-type TipoGasto = { id: string; nombre: string };
+type TipoGasto = { id: string; nombre: string; categoria: string | null };
 
 type Gasto = {
   id: string;
@@ -37,6 +37,18 @@ const APLICA_A: Record<string, { label: string; classes: string }> = {
   oficina: { label: "Oficina", classes: "bg-gray-100 text-gray-700" },
 };
 
+// Categorías de gasto con colores y labels
+const CATEGORIAS: Record<string, { label: string; classes: string; shortLabel: string }> = {
+  consumibles: { label: "🟡 Consumibles", shortLabel: "Consumibles", classes: "bg-yellow-100 text-yellow-800 border-yellow-300" },
+  repuestos_mayores: { label: "🔴 Repuestos mayores", shortLabel: "Rep. mayores", classes: "bg-red-100 text-red-800 border-red-300" },
+  mano_obra: { label: "🔵 Mano de obra", shortLabel: "Mano obra", classes: "bg-blue-100 text-blue-800 border-blue-300" },
+  lubricantes: { label: "💧 Lubricantes", shortLabel: "Lubricantes", classes: "bg-cyan-100 text-cyan-800 border-cyan-300" },
+  cubiertas: { label: "🛞 Cubiertas", shortLabel: "Cubiertas", classes: "bg-amber-100 text-amber-800 border-amber-300" },
+  administrativo: { label: "📄 Administrativo", shortLabel: "Admin.", classes: "bg-gray-100 text-gray-700 border-gray-300" },
+};
+
+const CATEGORIAS_ORDEN = ["consumibles", "repuestos_mayores", "mano_obra", "lubricantes", "cubiertas", "administrativo"];
+
 function fmtGs(n: number) { return "Gs. " + Math.round(n || 0).toLocaleString("es-PY"); }
 function fmtGsShort(n: number) {
  return "Gs. " + Math.round(n || 0).toLocaleString("es-PY");
@@ -45,7 +57,6 @@ function fmtGsShort(n: number) {
 export default function GastosPage() {
   const supabase = createClient();
   const now = new Date();
-  // 0 = "Todos los meses" / "Todos los años"
   const [year, setYear] = useState<number>(now.getFullYear());
   const [month, setMonth] = useState<number>(now.getMonth() + 1);
 
@@ -63,11 +74,17 @@ export default function GastosPage() {
   const [filterTipo, setFilterTipo] = useState<string>("");
   const [filterAplicaA, setFilterAplicaA] = useState<string>("");
   const [filterProveedor, setFilterProveedor] = useState<string>("");
+  const [filterCategoria, setFilterCategoria] = useState<string>("");
 
-  // Modo verificación OFF por defecto. No se recuerda entre sesiones.
   const [modoVerificacion, setModoVerificacion] = useState(false);
 
-  // Etiqueta para el período
+  // Mapa tipo_nombre → categoria para lookup rápido
+  const tipoToCategoria = useMemo(() => {
+    const m = new Map<string, string>();
+    tiposGasto.forEach(t => { if (t.categoria) m.set(t.nombre, t.categoria); });
+    return m;
+  }, [tiposGasto]);
+
   const periodoLabel = useMemo(() => {
     const mes = month === 0 ? "Todos los meses" : MESES_ES[month - 1];
     const anio = year === 0 ? "todos los años" : year.toString();
@@ -77,38 +94,30 @@ export default function GastosPage() {
   async function loadData() {
     setLoading(true);
 
-    // Construir rango de fechas dinámicamente según mes/año
     let query = supabase
       .from("gastos")
       .select("*, vehiculo:vehiculo_id(id, nombre_equipo, tipo, chapa, alias), proveedor:proveedor_id(id, nombre, tipo), chofer:chofer_id(id, nombre_completo)")
       .order("fecha", { ascending: false });
 
     if (month !== 0 && year !== 0) {
-      // Mes específico de año específico
       const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
       const endDate = new Date(year, month, 0).toISOString().split("T")[0];
       query = query.gte("fecha", startDate).lte("fecha", endDate);
     } else if (month === 0 && year !== 0) {
-      // Todos los meses de un año específico
       const startDate = `${year}-01-01`;
       const endDate = `${year}-12-31`;
       query = query.gte("fecha", startDate).lte("fecha", endDate);
-    } else if (month !== 0 && year === 0) {
-      // Un mes específico de todos los años (poco común pero posible)
-      // Se filtrará client-side por mes
     }
-    // Si ambos son 0 = traer TODO sin filtro de fecha
 
     const [{ data: gastosData }, { data: vehData }, { data: chofData }, { data: provData }, { data: tgData }] = await Promise.all([
       query,
       supabase.from("vehiculos").select("id, nombre_equipo, tipo, chapa, alias").eq("activo", true).order("alias"),
       supabase.from("choferes").select("id, nombre_completo").eq("activo", true).order("nombre_completo"),
       supabase.from("proveedores").select("id, nombre, tipo").eq("activo", true).order("nombre"),
-      supabase.from("tipos_gasto").select("id, nombre").eq("activo", true).order("nombre"),
+      supabase.from("tipos_gasto").select("id, nombre, categoria").eq("activo", true).order("nombre"),
     ]);
 
     let gastosFinal = (gastosData as Gasto[]) || [];
-    // Si year=0 y month!=0, filtrar client-side por mes
     if (year === 0 && month !== 0) {
       gastosFinal = gastosFinal.filter(g => {
         const m = parseInt(g.fecha.split("T")[0].split("-")[1]);
@@ -131,33 +140,43 @@ export default function GastosPage() {
     if (filterTipo && g.tipo_gasto !== filterTipo) return false;
     if (filterAplicaA && g.aplica_a !== filterAplicaA) return false;
     if (filterProveedor && g.proveedor_id !== filterProveedor) return false;
+    if (filterCategoria) {
+      const cat = tipoToCategoria.get(g.tipo_gasto);
+      if (cat !== filterCategoria) return false;
+    }
     if (search) {
       const q = search.toLowerCase();
       const s = `${g.vehiculo?.alias || ""} ${g.vehiculo?.nombre_equipo || ""} ${g.proveedor?.nombre || ""} ${g.tipo_gasto} ${g.concepto || ""} ${g.nro_factura || ""} ${g.observacion || ""}`.toLowerCase();
       if (!s.includes(q)) return false;
     }
     return true;
-  }), [gastos, filterEquipo, filterTipo, filterAplicaA, filterProveedor, search]);
+  }), [gastos, filterEquipo, filterTipo, filterAplicaA, filterProveedor, filterCategoria, search, tipoToCategoria]);
 
   const totales = useMemo(() => {
     const total = filtered.reduce((s, g) => s + (g.monto || 0), 0);
+
+    // Totales por categoría
+    const porCategoria: Record<string, number> = {};
+    filtered.forEach(g => {
+      const cat = tipoToCategoria.get(g.tipo_gasto) || "sin_categoria";
+      porCategoria[cat] = (porCategoria[cat] || 0) + g.monto;
+    });
+
     const porTipo: Record<string, number> = {};
     filtered.forEach(g => { porTipo[g.tipo_gasto] = (porTipo[g.tipo_gasto] || 0) + g.monto; });
     const topTipo = Object.entries(porTipo).sort((a, b) => b[1] - a[1])[0];
-    return { total, cantidad: filtered.length, topTipo };
-  }, [filtered]);
 
-  // Contador de verificación (solo relevante si el modo está activo)
+    return { total, cantidad: filtered.length, topTipo, porCategoria };
+  }, [filtered, tipoToCategoria]);
+
   const totalVerificadas = filtered.filter(g => g.verificado).length;
   const porcentajeVerificado = filtered.length > 0 ? Math.round((totalVerificadas / filtered.length) * 100) : 0;
 
   async function toggleVerificado(id: string, nuevoValor: boolean) {
-    // Optimistic update
     setGastos(prev => prev.map(g => g.id === id ? { ...g, verificado: nuevoValor } : g));
     const { error } = await supabase.from("gastos").update({ verificado: nuevoValor }).eq("id", id);
     if (error) {
       alert("Error al guardar: " + error.message);
-      // Revertir
       setGastos(prev => prev.map(g => g.id === id ? { ...g, verificado: !nuevoValor } : g));
     }
   }
@@ -184,7 +203,7 @@ export default function GastosPage() {
       </div>
 
       <div className="bg-teus-card_light border border-teus-border_light rounded-xl p-4 mb-4 flex flex-wrap items-center justify-between gap-3 shadow-card">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <Calendar className="w-4 h-4 text-teus-accent" />
           <span className="text-xs font-bold text-teus-text_muted uppercase tracking-wider">Período:</span>
           <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark font-semibold focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
@@ -195,7 +214,6 @@ export default function GastosPage() {
             <option value={0}>Todos los años</option>
             {[2025, 2026, 2027].map(y => <option key={y} value={y}>{y}</option>)}
           </select>
-          {/* Toggle Modo verificación */}
           <button
             onClick={() => setModoVerificacion(v => !v)}
             className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-bold border transition-all ${
@@ -203,7 +221,7 @@ export default function GastosPage() {
                 ? "bg-pink-200 border-pink-400 text-pink-900 shadow-sm"
                 : "bg-white border-teus-border_light text-teus-text_muted hover:bg-pink-50 hover:border-pink-300 hover:text-pink-700"
             }`}
-            title={modoVerificacion ? "Desactivar modo verificación" : "Activar modo verificación (para conciliar con proveedores)"}
+            title={modoVerificacion ? "Desactivar modo verificación" : "Activar modo verificación"}
           >
             {modoVerificacion ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
             Modo verificación
@@ -226,6 +244,13 @@ export default function GastosPage() {
             <option value="semirremolque">Solo Semirremolque</option>
             <option value="equipo_completo">Solo Equipo completo</option>
             <option value="oficina">Solo Oficina</option>
+          </select>
+          {/* NUEVO: Filtro por Categoría */}
+          <select value={filterCategoria} onChange={(e) => setFilterCategoria(e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20 font-semibold">
+            <option value="">Todas las categorías</option>
+            {CATEGORIAS_ORDEN.map(key => (
+              <option key={key} value={key}>{CATEGORIAS[key].label}</option>
+            ))}
           </select>
           <select value={filterTipo} onChange={(e) => setFilterTipo(e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
             <option value="">Todos los tipos</option>
@@ -264,6 +289,41 @@ export default function GastosPage() {
           <div className="text-[10px] text-teus-accent font-bold mt-1">{totales.topTipo ? fmtGsShort(totales.topTipo[1]) : ""}</div>
         </div>
       </div>
+
+      {/* NUEVO: Desglose por categoría */}
+      {filtered.length > 0 && Object.keys(totales.porCategoria).length > 0 && (
+        <div className="bg-teus-card_light border border-teus-border_light rounded-xl p-4 mb-4 shadow-card">
+          <div className="flex items-center gap-2 mb-3">
+            <Tags className="w-4 h-4 text-teus-accent" />
+            <span className="text-xs font-bold text-teus-text_muted uppercase tracking-wider">Desglose por categoría</span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+            {CATEGORIAS_ORDEN.map(key => {
+              const monto = totales.porCategoria[key] || 0;
+              const pct = totales.total > 0 ? Math.round((monto / totales.total) * 100) : 0;
+              const cat = CATEGORIAS[key];
+              return (
+                <button
+                  key={key}
+                  onClick={() => setFilterCategoria(filterCategoria === key ? "" : key)}
+                  className={`p-3 rounded-lg border text-left transition ${
+                    filterCategoria === key
+                      ? "border-teus-accent bg-teus-accent/5 ring-2 ring-teus-accent/20"
+                      : "border-teus-border_light bg-white hover:border-teus-text_soft"
+                  } ${monto === 0 ? "opacity-50" : ""}`}
+                  title={filterCategoria === key ? "Click para quitar filtro" : "Click para filtrar"}
+                >
+                  <div className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border ${cat.classes}`}>
+                    {cat.shortLabel}
+                  </div>
+                  <div className="text-sm font-black text-teus-text_dark mt-1">{fmtGsShort(monto)}</div>
+                  <div className="text-[9px] text-teus-text_soft">{pct}% del total</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* BARRA DE VERIFICACIÓN — solo si el modo está activo */}
       {modoVerificacion && filtered.length > 0 && (
@@ -320,6 +380,7 @@ export default function GastosPage() {
                   <th className="px-3 py-3 font-bold">Equipo</th>
                   <th className="px-3 py-3 font-bold">Aplica a</th>
                   <th className="px-3 py-3 font-bold">Tipo</th>
+                  <th className="px-3 py-3 font-bold">Categoría</th>
                   <th className="px-3 py-3 font-bold">Concepto</th>
                   <th className="px-3 py-3 font-bold">Proveedor</th>
                   <th className="px-3 py-3 font-bold">N° Factura</th>
@@ -329,55 +390,67 @@ export default function GastosPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((g) => (
-                  <tr
-                    key={g.id}
-                    className={`border-b transition ${
-                      modoVerificacion && g.verificado
-                        ? "bg-pink-200 hover:bg-pink-300 border-pink-300"
-                        : "border-teus-border_light/60 hover:bg-teus-hover_light"
-                    }`}
-                  >
-                    <td className="px-3 py-3 text-teus-text_dark font-semibold text-xs whitespace-nowrap">
-                      {(() => {
-                        const [y, m, d] = g.fecha.split("T")[0].split("-");
-                        // Si estamos viendo "todos los años" mostramos año también
-                        return (year === 0 || month === 0)
-                          ? `${d}/${m}/${y.slice(2)}`
-                          : `${d}/${m}`;
-                      })()}
-                    </td>
-                    <td className="px-3 py-3 font-bold text-teus-text_dark">{g.vehiculo?.alias || g.vehiculo?.nombre_equipo || "—"}</td>
-                    <td className="px-3 py-3">
-                      {g.aplica_a && (
-                        <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded ${APLICA_A[g.aplica_a]?.classes || ""}`}>{APLICA_A[g.aplica_a]?.label || g.aplica_a}</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-xs text-teus-text_dark font-semibold">{g.tipo_gasto}</td>
-                    <td className="px-3 py-3 text-xs text-teus-text_muted truncate max-w-[200px]" title={g.concepto || ""}>{g.concepto || "—"}</td>
-                    <td className="px-3 py-3 text-xs text-teus-text_muted">{g.proveedor?.nombre || "—"}</td>
-                    <td className="px-3 py-3 text-xs font-mono text-teus-text_muted">{g.nro_factura || "—"}</td>
-                    <td className="px-3 py-3 text-right font-bold text-teus-danger whitespace-nowrap">{fmtGsShort(g.monto)}</td>
-                    {modoVerificacion && (
-                      <td className="px-3 py-3 text-center bg-pink-50/40">
-                        <label className="inline-flex items-center justify-center cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={g.verificado}
-                            onChange={(e) => toggleVerificado(g.id, e.target.checked)}
-                            className="w-5 h-5 accent-pink-600 cursor-pointer"
-                          />
-                        </label>
+                {filtered.map((g) => {
+                  const categoria = tipoToCategoria.get(g.tipo_gasto);
+                  const catData = categoria ? CATEGORIAS[categoria] : null;
+                  return (
+                    <tr
+                      key={g.id}
+                      className={`border-b transition ${
+                        modoVerificacion && g.verificado
+                          ? "bg-pink-200 hover:bg-pink-300 border-pink-300"
+                          : "border-teus-border_light/60 hover:bg-teus-hover_light"
+                      }`}
+                    >
+                      <td className="px-3 py-3 text-teus-text_dark font-semibold text-xs whitespace-nowrap">
+                        {(() => {
+                          const [y, m, d] = g.fecha.split("T")[0].split("-");
+                          return (year === 0 || month === 0)
+                            ? `${d}/${m}/${y.slice(2)}`
+                            : `${d}/${m}`;
+                        })()}
                       </td>
-                    )}
-                    <td className="px-3 py-3 text-right">
-                      <div className="inline-flex gap-1">
-                        <button onClick={() => { setEditing(g); setShowModal(true); }} className="p-1.5 rounded-lg hover:bg-teus-accent/10 text-teus-text_muted hover:text-teus-accent transition" title="Editar"><Edit2 className="w-4 h-4" /></button>
-                        <button onClick={() => deleteGasto(g)} className="p-1.5 rounded-lg text-teus-text_muted hover:text-teus-danger hover:bg-teus-danger-light transition" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      <td className="px-3 py-3 font-bold text-teus-text_dark">{g.vehiculo?.alias || g.vehiculo?.nombre_equipo || "—"}</td>
+                      <td className="px-3 py-3">
+                        {g.aplica_a && (
+                          <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded ${APLICA_A[g.aplica_a]?.classes || ""}`}>{APLICA_A[g.aplica_a]?.label || g.aplica_a}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-teus-text_dark font-semibold">{g.tipo_gasto}</td>
+                      <td className="px-3 py-3">
+                        {catData ? (
+                          <span className={`inline-flex items-center text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${catData.classes}`}>
+                            {catData.shortLabel}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-teus-text_soft italic">sin categoría</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-teus-text_muted truncate max-w-[200px]" title={g.concepto || ""}>{g.concepto || "—"}</td>
+                      <td className="px-3 py-3 text-xs text-teus-text_muted">{g.proveedor?.nombre || "—"}</td>
+                      <td className="px-3 py-3 text-xs font-mono text-teus-text_muted">{g.nro_factura || "—"}</td>
+                      <td className="px-3 py-3 text-right font-bold text-teus-danger whitespace-nowrap">{fmtGsShort(g.monto)}</td>
+                      {modoVerificacion && (
+                        <td className="px-3 py-3 text-center bg-pink-50/40">
+                          <label className="inline-flex items-center justify-center cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={g.verificado}
+                              onChange={(e) => toggleVerificado(g.id, e.target.checked)}
+                              className="w-5 h-5 accent-pink-600 cursor-pointer"
+                            />
+                          </label>
+                        </td>
+                      )}
+                      <td className="px-3 py-3 text-right">
+                        <div className="inline-flex gap-1">
+                          <button onClick={() => { setEditing(g); setShowModal(true); }} className="p-1.5 rounded-lg hover:bg-teus-accent/10 text-teus-text_muted hover:text-teus-accent transition" title="Editar"><Edit2 className="w-4 h-4" /></button>
+                          <button onClick={() => deleteGasto(g)} className="p-1.5 rounded-lg text-teus-text_muted hover:text-teus-danger hover:bg-teus-danger-light transition" title="Eliminar"><Trash2 className="w-4 h-4" /></button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -421,6 +494,10 @@ function GastoModal({ gasto, vehiculos, choferes, proveedores, tiposGasto, onClo
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Encontrar categoría del tipo elegido (para mostrar al usuario cuál es)
+  const tipoElegido = tiposGasto.find(t => t.nombre === form.tipo_gasto);
+  const categoriaInfo = tipoElegido?.categoria ? CATEGORIAS[tipoElegido.categoria] : null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -505,6 +582,13 @@ function GastoModal({ gasto, vehiculos, choferes, proveedores, tiposGasto, onClo
                 <option value="">— Elegir —</option>
                 {tiposGasto.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
               </select>
+              {categoriaInfo && (
+                <div className="mt-1">
+                  <span className={`inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${categoriaInfo.classes}`}>
+                    Categoría: {categoriaInfo.shortLabel}
+                  </span>
+                </div>
+              )}
             </div>
             <div>
               <label className={labelCls}>Proveedor</label>
