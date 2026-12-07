@@ -1,109 +1,99 @@
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { NextResponse, type NextRequest } from "next/server";
+"use client";
 
-type CookieToSet = { name: string; value: string; options?: CookieOptions };
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
+import { Truck, Users, Activity, AlertCircle, Wrench, FileText } from "lucide-react";
 
-// Rutas permitidas para el rol "coordinador"
-// Todo lo demás queda bloqueado y redirige a /hojas-de-ruta
-const RUTAS_COORDINADOR = [
-  "/hojas-de-ruta",
-  "/viajes",
-  "/gastos",
-  "/mantenimientos",
-  "/habilitaciones",
-  "/recargas-combustible",
-  "/informes-flota",
-  "/flota",
-];
-
-function esRutaPermitidaCoordinador(pathname: string): boolean {
-  return RUTAS_COORDINADOR.some(
-    (ruta) => pathname === ruta || pathname.startsWith(ruta + "/")
-  );
-}
-
-export async function middleware(request: NextRequest) {
-  let response = NextResponse.next({ request });
-
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(cookiesToSet: CookieToSet[]) {
-          cookiesToSet.forEach(({ name, value }) =>
-            request.cookies.set(name, value)
-          );
-          response = NextResponse.next({ request });
-          cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options)
-          );
-        },
-      },
-    }
-  );
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  const url = request.nextUrl.clone();
-  const pathname = url.pathname;
-  const isAuth = !!user;
-  const isPublic = pathname === "/login" || pathname === "/";
-
-  // Sin autenticar y en ruta privada → mandar a login
-  if (!isAuth && !isPublic) {
-    url.pathname = "/login";
-    return NextResponse.redirect(url);
-  }
-
-  // Usuario autenticado: aplicar control de acceso por rol
-  if (isAuth) {
-    // Las rutas /api se saltean la verificación de rol
-    // (se autentican por sesión en cada endpoint)
-    if (pathname.startsWith("/api")) {
-      return response;
-    }
-
-    // Leer el rol desde usuarios_perfil
-    const { data: perfil } = await supabase
-      .from("usuarios_perfil")
-      .select("rol")
-      .eq("id", user.id)
-      .single();
-
-    // Fallback: si no hay perfil cargado, tratarlo como admin
-    // (para no bloquear usuarios viejos que todavía no fueron migrados)
-    const rol = perfil?.rol || "admin";
-
-    if (rol === "coordinador") {
-      // Coordinador que llega al login o raíz → su home es Hojas de ruta
-      if (pathname === "/login" || pathname === "/") {
-        url.pathname = "/hojas-de-ruta";
-        return NextResponse.redirect(url);
-      }
-
-      // Si la ruta no está en el whitelist del coordinador → redirigir
-      if (!esRutaPermitidaCoordinador(pathname)) {
-        url.pathname = "/hojas-de-ruta";
-        return NextResponse.redirect(url);
-      }
-    } else {
-      // Admin: comportamiento original (login → dashboard)
-      if (pathname === "/login") {
-        url.pathname = "/dashboard";
-        return NextResponse.redirect(url);
-      }
-    }
-  }
-
-  return response;
-}
-
-export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+type Indicators = {
+  vehiculosActivos: number;
+  choferesActivos: number;
+  informesPendientes: number;
+  mantenimientosVencidos: number;
+  habilitacionesPorVencer: number;
 };
+
+export default function FlotaHubPage() {
+  const supabase = createClient();
+  const [ind, setInd] = useState<Indicators>({
+    vehiculosActivos: 0,
+    choferesActivos: 0,
+    informesPendientes: 0,
+    mantenimientosVencidos: 0,
+    habilitacionesPorVencer: 0,
+  });
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      const hoy = new Date().toISOString().split("T")[0];
+      const en60dias = new Date(Date.now() + 60 * 86400000).toISOString().split("T")[0];
+
+      const [veh, chof, inf, hab] = await Promise.all([
+        supabase.from("vehiculos").select("id", { count: "exact", head: true }).eq("activo", true),
+        supabase.from("choferes").select("id", { count: "exact", head: true }).eq("activo", true),
+        supabase.from("informes_flota").select("id", { count: "exact", head: true }).eq("estado", "pendiente"),
+        supabase.from("habilitaciones").select("id", { count: "exact", head: true }).gte("fecha_vencimiento", hoy).lte("fecha_vencimiento", en60dias),
+      ]);
+
+      setInd({
+        vehiculosActivos: veh.count || 0,
+        choferesActivos: chof.count || 0,
+        informesPendientes: inf.count || 0,
+        mantenimientosVencidos: 0,
+        habilitacionesPorVencer: hab.count || 0,
+      });
+      setLoading(false);
+    })();
+  }, []);
+
+  const cards = [
+    { href: "/vehiculos", icon: Truck, title: "Vehículos", desc: "Tractocamiones y semirremolques", indicator: loading ? "..." : `${ind.vehiculosActivos} activos`, badgeColor: "bg-teus-accent/10 text-teus-accent border-teus-accent/30" },
+    { href: "/choferes", icon: Users, title: "Choferes", desc: "Conductores de la flota", indicator: loading ? "..." : `${ind.choferesActivos} activos`, badgeColor: "bg-teus-accent/10 text-teus-accent border-teus-accent/30" },
+    { href: "/radiografia", icon: Activity, title: "Radiografía", desc: "Vista 360° de cada vehículo", indicator: null, badgeColor: "" },
+    { href: "/informes-flota", icon: AlertCircle, title: "Informes de Flota", desc: "Novedades y reportes de choferes", indicator: loading ? "..." : (ind.informesPendientes > 0 ? `⚠️ ${ind.informesPendientes} pendientes` : "Sin pendientes"), badgeColor: ind.informesPendientes > 0 ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-teus-accent/10 text-teus-accent border-teus-accent/30" },
+    { href: "/mantenimientos", icon: Wrench, title: "Mantenimientos", desc: "Control de km y servicios", indicator: null, badgeColor: "" },
+    { href: "/habilitaciones", icon: FileText, title: "Habilitaciones", desc: "Permisos y certificados", indicator: loading ? "..." : (ind.habilitacionesPorVencer > 0 ? `⚠️ ${ind.habilitacionesPorVencer} por vencer` : "Al día"), badgeColor: ind.habilitacionesPorVencer > 0 ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-teus-accent/10 text-teus-accent border-teus-accent/30" },
+  ];
+
+  return (
+    <div className="px-8 py-6 pb-16">
+      <div className="mb-6">
+        <h1 className="text-3xl font-black text-teus-text_dark flex items-center gap-3">
+          <Truck className="w-8 h-8 text-teus-accent" />
+          Flota
+        </h1>
+        <p className="text-sm text-teus-text_muted mt-1">Gestión de vehículos, choferes y operativa de flota</p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {cards.map((card) => {
+          const Icon = card.icon;
+          return (
+            <Link
+              key={card.href}
+              href={card.href}
+              className="group bg-teus-card_light border border-teus-border_light rounded-2xl p-6 shadow-card hover:shadow-card-hover hover:-translate-y-1 hover:border-teus-accent transition-all"
+            >
+              <div className="flex items-start justify-between mb-3">
+                <div className="w-14 h-14 rounded-xl bg-teus-accent/10 group-hover:bg-teus-accent/20 flex items-center justify-center transition">
+                  <Icon className="w-7 h-7 text-teus-accent" />
+                </div>
+                {card.indicator && (
+                  <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full border ${card.badgeColor}`}>
+                    {card.indicator}
+                  </span>
+                )}
+              </div>
+              <h2 className="text-xl font-black text-teus-text_dark mb-1">{card.title}</h2>
+              <p className="text-sm text-teus-text_muted">{card.desc}</p>
+              <div className="mt-4 text-xs font-bold text-teus-accent opacity-0 group-hover:opacity-100 transition">
+                Entrar →
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
