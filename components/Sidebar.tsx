@@ -7,30 +7,19 @@ import { createClient } from "@/lib/supabase/client";
 import { useUserRole } from "@/lib/supabase/useUserRole";
 import {
   LayoutDashboard,
-  Truck,
-  Users,
-  Building2,
-  MapPin,
-  Wrench,
   FileText,
   DollarSign,
   Fuel,
   ClipboardList,
-  Settings,
   LogOut,
-  Bell,
   Trophy,
-  Award,
-  BarChart3,
-  Medal,
+  Truck,
+  Atom,
   Wallet,
-  CheckSquare,
+  Cog,
   Route,
   Shield,
   UserCog,
-  AlertCircle,
-  Database,
-  Activity,
 } from "lucide-react";
 
 type NavItem = {
@@ -50,52 +39,21 @@ const navSections: NavSection[] = [
     title: "Principal",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["admin"] },
-      { href: "/hojas-de-ruta", label: "Hojas de ruta", icon: Route, roles: ["admin", "coordinador"] },
       { href: "/viajes", label: "Producción / Viajes", icon: ClipboardList, roles: ["admin", "coordinador"] },
+      { href: "/hojas-de-ruta", label: "Hojas de ruta", icon: Route, roles: ["admin", "coordinador"] },
       { href: "/gastos", label: "Gastos de Flota", icon: DollarSign, roles: ["admin", "coordinador"] },
       { href: "/facturas", label: "Facturas y Cobros", icon: FileText, roles: ["admin"] },
-    ],
-  },
-  {
-    title: "Rankings",
-    items: [
-      { href: "/rankings/equipos", label: "Ranking Equipos", icon: Trophy, roles: ["admin"] },
-      { href: "/rankings/choferes", label: "Ranking Choferes", icon: Medal, roles: ["admin"] },
-      { href: "/rankings/clientes", label: "Ranking Clientes", icon: Award, roles: ["admin"] },
-      { href: "/rankings/gastos", label: "Ranking Gastos", icon: BarChart3, roles: ["admin"] },
-    ],
-  },
-  {
-    title: "Flota",
-    items: [
-      { href: "/vehiculos", label: "Vehículos", icon: Truck, roles: ["admin"] },
-      { href: "/choferes", label: "Choferes", icon: Users, roles: ["admin"] },
-      { href: "/radiografia", label: "Radiografía", icon: Activity, roles: ["admin"] },
-      { href: "/informes-flota", label: "Informes de Flota", icon: AlertCircle, roles: ["admin", "coordinador"] },
-      { href: "/mantenimientos", label: "Mantenimientos", icon: Wrench, roles: ["admin", "coordinador"] },
-      { href: "/habilitaciones", label: "Habilitaciones", icon: FileText, roles: ["admin", "coordinador"] },
-    ],
-  },
-  {
-    title: "Catálogos",
-    items: [
-      { href: "/clientes", label: "Clientes", icon: Building2, roles: ["admin"] },
-      { href: "/proveedores", label: "Proveedores", icon: Fuel, roles: ["admin"] },
-      { href: "/tipos-gasto", label: "Tipos de Gasto", icon: DollarSign, roles: ["admin"] },
-      { href: "/rutas", label: "Rutas", icon: MapPin, roles: ["admin"] },
       { href: "/recargas-combustible", label: "Recargas Combustible", icon: Fuel, roles: ["admin", "coordinador"] },
     ],
   },
   {
-    title: "Sistema",
+    title: "Secciones",
     items: [
-      { href: "/reconciliacion-tl", label: "Reconciliación TL", icon: Wallet, roles: ["admin"] },
-      { href: "/combustible", label: "Combustible", icon: Fuel, roles: ["admin"] },
-      { href: "/cheques", label: "Cheques Emitidos", icon: CheckSquare, roles: ["admin"] },
-      { href: "/gastos-fijos", label: "Gastos Fijos", icon: DollarSign, roles: ["admin"] },
-      { href: "/alertas", label: "Alertas", icon: Bell, roles: ["admin"] },
-      { href: "/backup", label: "Respaldo", icon: Database, roles: ["admin"] },
-      { href: "/configuracion", label: "Configuración", icon: Settings, roles: ["admin"] },
+      { href: "/rankings", label: "Rankings", icon: Trophy, roles: ["admin"] },
+      { href: "/flota", label: "Flota", icon: Truck, roles: ["admin", "coordinador"] },
+      { href: "/nucleo", label: "Núcleo", icon: Atom, roles: ["admin"] },
+      { href: "/financiero", label: "Financiero", icon: Wallet, roles: ["admin"] },
+      { href: "/sistema", label: "Sistema", icon: Cog, roles: ["admin"] },
     ],
   },
 ];
@@ -162,7 +120,7 @@ export default function Sidebar({ userEmail }: { userEmail: string }) {
                 {section.title}
               </div>
               {section.items.map((item) => {
-                const active = pathname === item.href;
+                const active = pathname === item.href || pathname.startsWith(item.href + "/");
                 const Icon = item.icon;
                 return (
                   <Link
