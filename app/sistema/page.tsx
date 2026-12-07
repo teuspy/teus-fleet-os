@@ -28,7 +28,7 @@ export default function SistemaHubPage() {
     return (
       <Link
         href={card.href}
-        className="group bg-teus-card_light border border-teus-border_light rounded-2xl p-8 shadow-card hover:shadow-card-hover hover:-translate-y-1 hover:border-teus-accent transition-all"
+        className="group block bg-teus-card_light border border-teus-border_light rounded-2xl p-8 shadow-card hover:shadow-card-hover hover:-translate-y-1 hover:border-teus-accent transition-all"
       >
         <div className="flex items-start justify-between mb-4">
           <div className="w-16 h-16 rounded-xl bg-teus-accent/10 group-hover:bg-teus-accent/20 flex items-center justify-center transition">
@@ -61,13 +61,13 @@ export default function SistemaHubPage() {
 
       {/* Fila 1: dos cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-        <div key={cards[0].href}>{renderCard(cards[0])}</div>
-        <div key={cards[1].href}>{renderCard(cards[1])}</div>
+        <div>{renderCard(cards[0])}</div>
+        <div>{renderCard(cards[1])}</div>
       </div>
 
       {/* Fila 2: una card centrada (ancho ~50%) */}
       <div className="flex justify-center">
-        <div key={cards[2].href} className="w-full md:w-1/2 md:max-w-[calc(50%-12px)]">
+        <div className="w-full md:w-[calc(50%-12px)]">
           {renderCard(cards[2])}
         </div>
       </div>
