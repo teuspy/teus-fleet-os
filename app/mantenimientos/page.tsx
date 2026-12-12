@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Wrench, Plus, X, Loader2, CheckCircle2, AlertTriangle, Truck, History, Edit2, Trash2 } from "lucide-react";
+import { Wrench, Plus, X, Loader2, CheckCircle2, AlertTriangle, Truck, History, Edit2, Trash2, ChevronDown, ChevronRight } from "lucide-react";
 
 type VehKm = {
   id: string;
@@ -60,6 +60,12 @@ const SISTEMAS_AFECTADOS = [
   { valor: "semirremolque", label: "🚛 Semirremolque" },
   { valor: "otro", label: "❓ Otro" },
 ];
+
+// Defaults silenciosos para nuevos mantenimientos (lo que el user usa siempre)
+const DEFAULT_TIPO = "general";
+const DEFAULT_SISTEMA = "motor";
+const DEFAULT_INTERVENCION = "preventivo";
+const DEFAULT_TALLER_NOMBRE = "DIOSNEL";
 
 function diffDays(desde: string, hasta: string): number {
   const d1 = new Date(desde + "T00:00:00");
@@ -328,10 +334,10 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
     vehiculo_id: mant?.vehiculo_id || preSelectedVeh?.id || "",
     fecha_realizado: mant?.fecha_realizado || new Date().toISOString().slice(0, 10),
     km_al_momento: mant?.km_al_momento?.toString() || preSelectedVeh?.km_actuales?.toString() || "",
-    tipo: mant?.tipo || "general",
-    // Nuevos:
-    sistema_afectado: mant?.sistema_afectado || "",
-    tipo_intervencion: mant?.tipo_intervencion || "",
+    // Defaults silenciosos para nuevos (se pueden cambiar en "Más detalles")
+    tipo: mant?.tipo || DEFAULT_TIPO,
+    sistema_afectado: mant?.sistema_afectado || (mant ? "" : DEFAULT_SISTEMA),
+    tipo_intervencion: mant?.tipo_intervencion || (mant ? "" : DEFAULT_INTERVENCION),
     es_repetido: mant?.es_repetido || false,
     motivo_causa: mant?.motivo_causa || "",
     taller_id: mant?.taller_id || "",
@@ -346,6 +352,21 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
     observaciones: mant?.observaciones || "",
     resetear_baseline: !mant,
   });
+  // Al editar, si hay datos "avanzados" cargados → abrir expandido para no esconder nada
+  const tieneAvanzadoCargado = !!mant && !!(
+    (mant.tipo && mant.tipo !== DEFAULT_TIPO) ||
+    (mant.sistema_afectado && mant.sistema_afectado !== DEFAULT_SISTEMA) ||
+    (mant.tipo_intervencion && mant.tipo_intervencion !== DEFAULT_INTERVENCION) ||
+    mant.motivo_causa ||
+    mant.es_repetido ||
+    mant.dias_esperando_repuesto ||
+    mant.costo_repuestos ||
+    mant.costo_mano_obra ||
+    mant.otros_costos ||
+    mant.monto ||
+    mant.observaciones
+  );
+  const [showAvanzado, setShowAvanzado] = useState<boolean>(tieneAvanzadoCargado);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -355,7 +376,17 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
       supabase.from("proveedores").select("id, nombre").eq("activo", true).order("nombre"),
     ]).then(([v, p]) => {
       if (v.data) setVehiculos(v.data as VehKm[]);
-      if (p.data) setProveedores(p.data as Proveedor[]);
+      if (p.data) {
+        const provs = p.data as Proveedor[];
+        setProveedores(provs);
+        // Para mantenimientos nuevos, pre-seleccionar DIOSNEL si existe y no hay otro taller
+        if (!mant && !form.taller_id && !form.taller) {
+          const diosnel = provs.find(x => x.nombre.toUpperCase().includes(DEFAULT_TALLER_NOMBRE));
+          if (diosnel) {
+            setForm(f => ({ ...f, taller_id: diosnel.id, taller: diosnel.nombre }));
+          }
+        }
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -387,6 +418,8 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
     return errores;
   }, [form.fecha_entrada_taller, form.fecha_salida_taller, diasFueraServicio, diasEsperandoRep]);
 
+  const vehSel = vehiculos.find(v => v.id === form.vehiculo_id);
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (validaciones.length > 0) {
@@ -409,7 +442,7 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
       taller_id: form.taller_id || null,
       monto: montoFinal,
       observaciones: form.observaciones.trim() || null,
-           proximo_km: km ? km + (vehSel?.intervalo_mantenimiento_km || 35000) : null,
+      proximo_km: km ? km + (vehSel?.intervalo_mantenimiento_km || 35000) : null,
       sistema_afectado: form.sistema_afectado || null,
       tipo_intervencion: form.tipo_intervencion || null,
       es_repetido: form.es_repetido,
@@ -439,10 +472,17 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
     onClose();
   }
 
-  const vehSel = vehiculos.find(v => v.id === form.vehiculo_id);
   const inputCls = "w-full mt-1 px-3 py-2 border border-teus-border_light rounded-lg text-sm focus:border-teus-accent outline-none";
   const labelCls = "text-xs font-semibold text-teus-text_muted uppercase";
   const sectionCls = "bg-teus-bg_soft/50 border border-teus-border_light rounded-lg p-4";
+
+  // Resumen de defaults silenciosos (para mostrar en línea cuando está colapsado)
+  const defaultsResumen = [
+    form.tipo,
+    SISTEMAS_AFECTADOS.find(s => s.valor === form.sistema_afectado)?.label.replace(/^[^\s]+\s/, "") || form.sistema_afectado,
+    form.tipo_intervencion,
+    form.taller || "—",
+  ].filter(Boolean).join(" · ");
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 animate-fade-in">
@@ -456,9 +496,9 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
         </div>
 
         <form onSubmit={save} className="p-6 space-y-4">
-          {/* Sección 1: Datos generales */}
+          {/* SECCIÓN MINIMALISTA — lo que se usa siempre */}
           <div className={sectionCls}>
-            <div className="text-xs font-black text-teus-text_dark mb-3">📋 DATOS GENERALES</div>
+            <div className="text-xs font-black text-teus-text_dark mb-3">📋 DATOS DEL MANTENIMIENTO</div>
             <div className="space-y-3">
               <div>
                 <label className={labelCls}>Vehículo *</label>
@@ -475,7 +515,7 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
                   <div>Km actuales: <strong className="font-mono">{vehSel.km_actuales.toLocaleString()}</strong> · Desde último corte: <strong className="font-mono">+{vehSel.km_desde_corte.toLocaleString()}</strong></div>
                 </div>
               )}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className={labelCls}>Fecha realizado *</label>
                   <input required type="date" value={form.fecha_realizado} onChange={(e) => setForm({ ...form, fecha_realizado: e.target.value })} className={inputCls} />
@@ -484,127 +524,31 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
                   <label className={labelCls}>Km al momento *</label>
                   <input required type="number" min="0" value={form.km_al_momento} onChange={(e) => setForm({ ...form, km_al_momento: e.target.value })} className={inputCls} />
                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className={labelCls}>Categoría</label>
-                  <select value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })} className={inputCls}>
-                    {TIPOS_MANT.map((t) => <option key={t} value={t}>{t}</option>)}
-                  </select>
+                  <label className={labelCls}>Fecha entrada taller</label>
+                  <input type="date" value={form.fecha_entrada_taller} onChange={(e) => setForm({ ...form, fecha_entrada_taller: e.target.value })} className={inputCls} />
+                </div>
+                <div>
+                  <label className={labelCls}>Fecha salida taller</label>
+                  <input type="date" value={form.fecha_salida_taller} onChange={(e) => setForm({ ...form, fecha_salida_taller: e.target.value })} className={inputCls} />
                 </div>
               </div>
-            </div>
-          </div>
-
-          {/* Sección 2: Reparación */}
-          <div className={sectionCls}>
-            <div className="text-xs font-black text-teus-text_dark mb-3">🔧 REPARACIÓN</div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>Sistema afectado</label>
-                <select value={form.sistema_afectado} onChange={(e) => setForm({ ...form, sistema_afectado: e.target.value })} className={inputCls}>
-                  <option value="">— No especificado —</option>
-                  {SISTEMAS_AFECTADOS.map((s) => <option key={s.valor} value={s.valor}>{s.label}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className={labelCls}>Tipo intervención</label>
-                <select value={form.tipo_intervencion} onChange={(e) => setForm({ ...form, tipo_intervencion: e.target.value })} className={inputCls}>
-                  <option value="">— No especificado —</option>
-                  <option value="preventivo">🛡️ Preventivo</option>
-                  <option value="correctivo">🔧 Correctivo</option>
-                </select>
-              </div>
-              <div className="col-span-2">
-                <label className={labelCls}>Motivo / Causa</label>
-                <input type="text" value={form.motivo_causa} onChange={(e) => setForm({ ...form, motivo_causa: e.target.value })}
-                  placeholder="Ej: junta motor rota, calentamiento excesivo, etc." className={inputCls} />
-              </div>
-              <div className="col-span-2">
-                <label className="flex items-center gap-2 cursor-pointer bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">
-                  <input type="checkbox" checked={form.es_repetido} onChange={(e) => setForm({ ...form, es_repetido: e.target.checked })} className="accent-orange-600" />
-                  <span className="text-sm text-orange-900 font-semibold">🔁 Reparación repetida (misma falla ya apareció antes)</span>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          {/* Sección 3: Taller y tiempos */}
-          <div className={sectionCls}>
-            <div className="text-xs font-black text-teus-text_dark mb-3">🏭 TALLER Y TIEMPOS</div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2">
-                <label className={labelCls}>Taller (proveedor)</label>
-                <select value={form.taller_id} onChange={(e) => {
-                  const p = proveedores.find(x => x.id === e.target.value);
-                  setForm({ ...form, taller_id: e.target.value, taller: p?.nombre || form.taller });
-                }} className={inputCls}>
-                  <option value="">— Elegir taller/proveedor —</option>
-                  {proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-                </select>
-              </div>
-              <div className="col-span-2">
-                <label className={labelCls}>Taller (texto libre, si no está en la lista)</label>
-                <input type="text" value={form.taller} onChange={(e) => setForm({ ...form, taller: e.target.value })}
-                  placeholder="Nombre del taller (fallback)" className={inputCls} />
-              </div>
-              <div>
-                <label className={labelCls}>Fecha entrada taller</label>
-                <input type="date" value={form.fecha_entrada_taller} onChange={(e) => setForm({ ...form, fecha_entrada_taller: e.target.value })} className={inputCls} />
-              </div>
-              <div>
-                <label className={labelCls}>Fecha salida taller</label>
-                <input type="date" value={form.fecha_salida_taller} onChange={(e) => setForm({ ...form, fecha_salida_taller: e.target.value })} className={inputCls} />
-              </div>
-              <div>
-                <label className={labelCls}>Días esperando repuesto</label>
-                <input type="number" min="0" value={form.dias_esperando_repuesto} onChange={(e) => setForm({ ...form, dias_esperando_repuesto: e.target.value })} className={inputCls} />
-              </div>
-              <div>
-                <label className={labelCls}>Días fuera de servicio (auto)</label>
-                <div className={`${inputCls} bg-gray-50 font-bold ${diasFueraServicio !== null && diasFueraServicio > 5 ? "text-red-600" : diasFueraServicio !== null && diasFueraServicio > 2 ? "text-orange-600" : "text-teus-text_dark"}`}>
-                  {diasFueraServicio !== null ? `${diasFueraServicio} días` : "— (cargar fechas)"}
+              {diasFueraServicio !== null && (
+                <div className="text-xs text-teus-text_muted">
+                  Días fuera de servicio: <span className={`font-bold ${diasFueraServicio > 5 ? "text-red-600" : diasFueraServicio > 2 ? "text-orange-600" : "text-teus-text_dark"}`}>{diasFueraServicio} días</span>
                 </div>
-              </div>
+              )}
             </div>
+            {!mant && (
+              <div className="mt-3 pt-3 border-t border-teus-border_light/60 text-[11px] text-teus-text_muted">
+                Se registra como: <span className="font-semibold text-teus-text_dark">{defaultsResumen}</span>
+              </div>
+            )}
           </div>
 
-          {/* Sección 4: Costos */}
-          <div className={sectionCls}>
-            <div className="text-xs font-black text-teus-text_dark mb-3">💰 COSTOS DESGLOSADOS</div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className={labelCls}>Repuestos ₲</label>
-                <input type="number" min="0" value={form.costo_repuestos} onChange={(e) => setForm({ ...form, costo_repuestos: e.target.value })} className={inputCls} />
-              </div>
-              <div>
-                <label className={labelCls}>Mano de obra ₲</label>
-                <input type="number" min="0" value={form.costo_mano_obra} onChange={(e) => setForm({ ...form, costo_mano_obra: e.target.value })} className={inputCls} />
-              </div>
-              <div>
-                <label className={labelCls}>Otros costos ₲</label>
-                <input type="number" min="0" value={form.otros_costos} onChange={(e) => setForm({ ...form, otros_costos: e.target.value })} className={inputCls}
-                  placeholder="grúa, traslado..." />
-              </div>
-              <div className="col-span-3 bg-white rounded-lg p-3 border-2 border-teus-accent">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm font-bold text-teus-text_dark">💵 Total (repuestos + mano obra + otros):</span>
-                  <span className="text-xl font-black text-teus-accent">₲ {totalDesglosado.toLocaleString("es-PY")}</span>
-                </div>
-                {totalDesglosado === 0 && (
-                  <div className="mt-2 pt-2 border-t border-teus-border_light">
-                    <label className={labelCls}>O monto único (legacy, si no desglosás)</label>
-                    <input type="number" min="0" value={form.monto} onChange={(e) => setForm({ ...form, monto: e.target.value })}
-                      placeholder="0" className={inputCls} />
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <label className={labelCls}>Observaciones</label>
-            <textarea rows={2} value={form.observaciones} onChange={(e) => setForm({ ...form, observaciones: e.target.value })} className={inputCls} />
-          </div>
-
+          {/* Checkbox resetear contador (solo nuevo) */}
           {!mant && (
             <div className="bg-teus-accent/10 border border-teus-accent/30 rounded-lg p-3">
               <label className="flex items-start gap-2 cursor-pointer">
@@ -618,6 +562,140 @@ function MantModal({ mant, preSelectedVeh, onClose }: { mant: Mantenimiento | nu
               </label>
             </div>
           )}
+
+          {/* SECCIÓN AVANZADA — colapsada por default */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowAvanzado(!showAvanzado)}
+              className="w-full flex items-center justify-between px-4 py-2 bg-teus-bg_soft/30 hover:bg-teus-bg_soft/60 border border-teus-border_light/50 rounded-lg text-sm font-semibold text-teus-text_muted transition"
+            >
+              <span className="flex items-center gap-2">
+                {showAvanzado ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                Más detalles (opcional)
+              </span>
+              <span className="text-[10px] uppercase tracking-wider">
+                categoría · sistema · taller · costos · obs
+              </span>
+            </button>
+
+            {showAvanzado && (
+              <div className="mt-3 space-y-4">
+                {/* Categoría, sistema, intervención */}
+                <div className={sectionCls}>
+                  <div className="text-xs font-black text-teus-text_dark mb-3">🔧 CLASIFICACIÓN</div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className={labelCls}>Categoría</label>
+                      <select value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })} className={inputCls}>
+                        {TIPOS_MANT.map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={labelCls}>Sistema afectado</label>
+                      <select value={form.sistema_afectado} onChange={(e) => setForm({ ...form, sistema_afectado: e.target.value })} className={inputCls}>
+                        <option value="">— No especificado —</option>
+                        {SISTEMAS_AFECTADOS.map((s) => <option key={s.valor} value={s.valor}>{s.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={labelCls}>Tipo intervención</label>
+                      <select value={form.tipo_intervencion} onChange={(e) => setForm({ ...form, tipo_intervencion: e.target.value })} className={inputCls}>
+                        <option value="">— No especificado —</option>
+                        <option value="preventivo">🛡️ Preventivo</option>
+                        <option value="correctivo">🔧 Correctivo</option>
+                      </select>
+                    </div>
+                    <div className="col-span-3">
+                      <label className={labelCls}>Motivo / Causa</label>
+                      <input type="text" value={form.motivo_causa} onChange={(e) => setForm({ ...form, motivo_causa: e.target.value })}
+                        placeholder="Ej: junta motor rota, calentamiento excesivo, etc." className={inputCls} />
+                    </div>
+                    <div className="col-span-3">
+                      <label className="flex items-center gap-2 cursor-pointer bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">
+                        <input type="checkbox" checked={form.es_repetido} onChange={(e) => setForm({ ...form, es_repetido: e.target.checked })} className="accent-orange-600" />
+                        <span className="text-sm text-orange-900 font-semibold">🔁 Reparación repetida (misma falla ya apareció antes)</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Taller + días esperando */}
+                <div className={sectionCls}>
+                  <div className="text-xs font-black text-teus-text_dark mb-3">🏭 TALLER Y TIEMPOS</div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="col-span-2">
+                      <label className={labelCls}>Taller (proveedor)</label>
+                      <select value={form.taller_id} onChange={(e) => {
+                        const p = proveedores.find(x => x.id === e.target.value);
+                        setForm({ ...form, taller_id: e.target.value, taller: p?.nombre || form.taller });
+                      }} className={inputCls}>
+                        <option value="">— Elegir taller/proveedor —</option>
+                        {proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                      </select>
+                    </div>
+                    <div className="col-span-2">
+                      <label className={labelCls}>Taller (texto libre, si no está en la lista)</label>
+                      <input type="text" value={form.taller} onChange={(e) => setForm({ ...form, taller: e.target.value })}
+                        placeholder="Nombre del taller (fallback)" className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Días esperando repuesto</label>
+                      <input type="number" min="0" value={form.dias_esperando_repuesto} onChange={(e) => setForm({ ...form, dias_esperando_repuesto: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Días fuera de servicio (auto)</label>
+                      <div className={`${inputCls} bg-gray-50 font-bold ${diasFueraServicio !== null && diasFueraServicio > 5 ? "text-red-600" : diasFueraServicio !== null && diasFueraServicio > 2 ? "text-orange-600" : "text-teus-text_dark"}`}>
+                        {diasFueraServicio !== null ? `${diasFueraServicio} días` : "— (cargar fechas)"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Costos */}
+                <div className={sectionCls}>
+                  <div className="text-xs font-black text-teus-text_dark mb-3">💰 COSTOS DESGLOSADOS</div>
+                  <div className="text-[11px] text-teus-text_muted mb-3 italic">
+                    Opcional. Si cargás los costos de mantenimiento en el módulo Gastos, podés dejar esto en 0.
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className={labelCls}>Repuestos ₲</label>
+                      <input type="number" min="0" value={form.costo_repuestos} onChange={(e) => setForm({ ...form, costo_repuestos: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Mano de obra ₲</label>
+                      <input type="number" min="0" value={form.costo_mano_obra} onChange={(e) => setForm({ ...form, costo_mano_obra: e.target.value })} className={inputCls} />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Otros costos ₲</label>
+                      <input type="number" min="0" value={form.otros_costos} onChange={(e) => setForm({ ...form, otros_costos: e.target.value })} className={inputCls}
+                        placeholder="grúa, traslado..." />
+                    </div>
+                    <div className="col-span-3 bg-white rounded-lg p-3 border-2 border-teus-accent">
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm font-bold text-teus-text_dark">💵 Total (repuestos + mano obra + otros):</span>
+                        <span className="text-xl font-black text-teus-accent">₲ {totalDesglosado.toLocaleString("es-PY")}</span>
+                      </div>
+                      {totalDesglosado === 0 && (
+                        <div className="mt-2 pt-2 border-t border-teus-border_light">
+                          <label className={labelCls}>O monto único (legacy, si no desglosás)</label>
+                          <input type="number" min="0" value={form.monto} onChange={(e) => setForm({ ...form, monto: e.target.value })}
+                            placeholder="0" className={inputCls} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Observaciones */}
+                <div>
+                  <label className={labelCls}>Observaciones</label>
+                  <textarea rows={2} value={form.observaciones} onChange={(e) => setForm({ ...form, observaciones: e.target.value })} className={inputCls} />
+                </div>
+              </div>
+            )}
+          </div>
 
           {validaciones.length > 0 && (
             <div className="text-sm text-red-600 bg-red-50 p-3 rounded border border-red-200">
