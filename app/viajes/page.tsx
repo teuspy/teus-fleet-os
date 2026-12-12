@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useUserRole } from "@/lib/supabase/useUserRole";
 import {
   Plus, Edit2, Trash2, X, ClipboardList, Search, Loader2,
-  Calendar, TrendingUp, DollarSign, Truck, MapPin, UserCog, FileText,
+  Calendar, TrendingUp, DollarSign, Truck, MapPin, FileText,
 } from "lucide-react";
 type Vehiculo = { id: string; nombre_equipo: string; tipo: string; chapa: string };
 type Chofer = { id: string; nombre_completo: string; vehiculo_asignado_id?: string | null };
@@ -43,6 +43,7 @@ type Viaje = {
   gs_por_litro: number;
   costo_combustible: number;
   viatico: number;
+  viatico_pagado_personal: boolean;
   precio_flete: number;
   otros_costos: number;
   utilidad_bruta: number;
@@ -86,16 +87,20 @@ const ESTADOS: Record<string, { label: string; classes: string }> = {
   cobrado: { label: "Cobrado", classes: "bg-teus-success-light text-teus-success" },
   cancelado: { label: "Cancelado", classes: "bg-teus-danger-light text-teus-danger" },
 };
-// Mapeo de aliados externos (lo que se guarda en vehiculo_externo_id → cómo se muestra)
+// Aliados externos (lo que se guarda en vehiculo_externo_id → cómo se muestra)
 const ALIADOS: Record<string, { label: string; classes: string }> = {
   TL: { label: "🤝 DAVID", classes: "bg-orange-100 text-orange-800 border border-orange-300" },
   ELVIO: { label: "🤝 ELVIO", classes: "bg-amber-100 text-amber-800 border border-amber-300" },
+  OTROS: { label: "🤝 OTROS", classes: "bg-gray-100 text-gray-800 border border-gray-300" },
 };
 const TIPOS_INGRESO_EXTRA = [
   { valor: "estadia", label: "🕐 Estadía" },
   { valor: "reintegro", label: "🛣️ Reintegro peaje" },
   { valor: "otro", label: "➕ Otro adicional" },
 ];
+// Sentinel para "combustible al contado" en el dropdown de proveedor.
+// Al guardar se convierte en proveedor_combustible_id = null.
+const CONTADO_SENTINEL = "__CONTADO__";
 export default function ViajesPage() {
   const supabase = createClient();
   const searchParams = useSearchParams();
@@ -231,7 +236,7 @@ export default function ViajesPage() {
     if (filterEquipo) {
       // Si es un aliado externo (empieza con "ext_")
       if (filterEquipo.startsWith("ext_")) {
-        const aliadoId = filterEquipo.substring(4); // "TL" o "ELVIO"
+        const aliadoId = filterEquipo.substring(4); // "TL", "ELVIO" u "OTROS"
         if (v.vehiculo_externo_id !== aliadoId) return false;
       } else {
         // Es un equipo propio
@@ -330,6 +335,7 @@ export default function ViajesPage() {
             {vehiculos.map(v => <option key={v.id} value={v.id}>{v.nombre_equipo}</option>)}
             <option value="ext_TL">🤝 David (TL)</option>
             <option value="ext_ELVIO">🤝 Elvio</option>
+            <option value="ext_OTROS">🤝 Otros</option>
           </select>
           <select value={filterEstado} onChange={(e) => setFilterEstado(e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20">
             <option value="">Todos los estados</option>
@@ -435,9 +441,6 @@ export default function ViajesPage() {
                       </td>
                       <td className="px-3 py-3 text-xs text-teus-text_dark font-semibold">
                         {v.cliente?.nombre || "—"}
-                        {isAdmin && v.cliente_final?.nombre && (
-                          <div className="text-[9px] text-purple-700 font-bold mt-0.5">→ Final: {v.cliente_final.nombre}</div>
-                        )}
                       </td>
                       <td className="px-3 py-3 text-xs text-teus-text_muted">
                         <span className="font-semibold text-teus-text_dark">{v.origen}</span>
@@ -500,7 +503,9 @@ export default function ViajesPage() {
           <span className="inline-block px-1.5 py-0.5 bg-orange-100 text-orange-800 border border-orange-300 rounded font-bold">🤝 DAVID</span>
           /
           <span className="inline-block px-1.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-300 rounded font-bold">🤝 ELVIO</span>
-          = viaje con aliado externo
+          /
+          <span className="inline-block px-1.5 py-0.5 bg-gray-100 text-gray-800 border border-gray-300 rounded font-bold">🤝 OTROS</span>
+          = viaje con team externo
         </span>
         {isAdmin && (
           <span className="inline-flex items-center gap-1 text-[10px] text-teus-text_muted">
@@ -570,10 +575,17 @@ function ViajeModal({
     origen: viaje?.origen || "",
     destino: viaje?.destino || "",
     km_viaje: viaje?.km_viaje || 0,
-    proveedor_combustible_id: viaje?.proveedor_combustible_id || prefillHoja?.estacion_combustible_id || "",
+    // Si el viaje viejo venía sin proveedor Y tiene litros/gs > 0 → es "al contado"
+    proveedor_combustible_id:
+      viaje?.proveedor_combustible_id
+        || prefillHoja?.estacion_combustible_id
+        || (viaje && !viaje.proveedor_combustible_id && (viaje.litros > 0 || viaje.gs_por_litro > 0) ? CONTADO_SENTINEL : ""),
     litros: viaje?.litros || 0,
     gs_por_litro: viaje?.gs_por_litro || 0,
     viatico: viaje?.viatico || 0,
+    // Default TRUE para viajes nuevos (no van al arreglo con TL).
+    // En viajes existentes: preservamos lo que tenga en DB (false para históricos, true para nuevos).
+    viatico_pagado_personal: viaje ? (viaje.viatico_pagado_personal ?? false) : true,
     precio_flete: viaje?.precio_flete || 0,
     otros_costos: viaje?.otros_costos || 0,
     estado: viaje?.estado || "pendiente",
@@ -588,12 +600,15 @@ function ViajeModal({
     ingresos_extras_detalle: viaje?.ingresos_extras_detalle || "",
     tipo_ingreso_extra: viaje?.tipo_ingreso_extra || "",
     dias_detenido_cliente: viaje?.dias_detenido_cliente || 0,
-    cliente_final_id: viaje?.cliente_final_id || "",
-    tarifa_bruta_cliente_final: viaje?.tarifa_bruta_cliente_final || 0,
-    comision_externa: viaje?.comision_externa || 0,
     hoja_ruta_id: viaje?.hoja_ruta_id || prefillHoja?.id || null,
   });
-  const [tieneClienteFinal, setTieneClienteFinal] = useState<boolean>(!!viaje?.cliente_final_id);
+  // Colapso de secciones opcionales
+  const [tieneInsumos, setTieneInsumos] = useState<boolean>(
+    !!(viaje?.insumos_estacion_monto || viaje?.insumos_estacion_detalle)
+  );
+  const [tieneIngresos, setTieneIngresos] = useState<boolean>(
+    !!(viaje?.ingresos_extras_monto || viaje?.tipo_ingreso_extra)
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rutaSearch, setRutaSearch] = useState("");
@@ -610,19 +625,16 @@ function ViajeModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function onRutaChange(rutaId: string) {
-    const r = rutas.find(x => x.id === rutaId);
-    if (r) {
-      setForm(f => ({ ...f, ruta_id: rutaId, origen: r.origen, destino: r.destino, km_viaje: r.km_total }));
-    } else {
-      setForm(f => ({ ...f, ruta_id: rutaId }));
-    }
-  }
   function onVehiculoChange(vehId: string) {
     const chof = choferes.find(c => c.vehiculo_asignado_id === vehId);
     setForm(f => ({ ...f, vehiculo_id: vehId, chofer_id: chof?.id || f.chofer_id }));
   }
   function onProveedorChange(provId: string) {
+    if (provId === CONTADO_SENTINEL) {
+      // Al contado: sin proveedor, no autocompleta precio
+      setForm(f => ({ ...f, proveedor_combustible_id: CONTADO_SENTINEL }));
+      return;
+    }
     const p = proveedores.find(x => x.id === provId);
     setForm(f => ({ ...f, proveedor_combustible_id: provId, gs_por_litro: p?.gs_por_litro || f.gs_por_litro }));
   }
@@ -650,6 +662,8 @@ function ViajeModal({
     e.preventDefault();
     setSaving(true);
     setError(null);
+    // Convertir sentinel "al contado" a null al guardar
+    const proveedorFinal = form.proveedor_combustible_id === CONTADO_SENTINEL ? null : (form.proveedor_combustible_id || null);
     const payload: any = {
       fecha: form.fecha,
       vehiculo_id: form.vehiculo_id || null,
@@ -660,10 +674,11 @@ function ViajeModal({
       origen: form.origen,
       destino: form.destino,
       km_viaje: form.km_viaje || null,
-      proveedor_combustible_id: form.proveedor_combustible_id || null,
+      proveedor_combustible_id: proveedorFinal,
       litros: form.litros || 0,
       gs_por_litro: form.gs_por_litro || 0,
       viatico: form.viatico || 0,
+      viatico_pagado_personal: form.viatico_pagado_personal,
       precio_flete: form.precio_flete || 0,
      otros_costos: form.vehiculo_externo_id === "TL"
         ? (form.precio_pagado_al_externo || 0) - (form.comision_recibida || 0)
@@ -676,15 +691,12 @@ function ViajeModal({
       chofer_externo_nombre: form.chofer_externo_nombre || null,
       precio_pagado_al_externo: form.precio_pagado_al_externo || 0,
       comision_recibida: form.comision_recibida || 0,
-      insumos_estacion_monto: form.insumos_estacion_monto || 0,
-      insumos_estacion_detalle: form.insumos_estacion_detalle || null,
-      ingresos_extras_monto: form.ingresos_extras_monto || 0,
-      ingresos_extras_detalle: form.ingresos_extras_detalle || null,
-      tipo_ingreso_extra: form.tipo_ingreso_extra || null,
-      dias_detenido_cliente: form.tipo_ingreso_extra === "estadia" ? (form.dias_detenido_cliente || 0) : 0,
-      cliente_final_id: tieneClienteFinal && form.cliente_final_id ? form.cliente_final_id : null,
-      tarifa_bruta_cliente_final: tieneClienteFinal ? (form.tarifa_bruta_cliente_final || 0) : 0,
-      comision_externa: tieneClienteFinal ? (form.comision_externa || 0) : 0,
+      insumos_estacion_monto: tieneInsumos ? (form.insumos_estacion_monto || 0) : 0,
+      insumos_estacion_detalle: tieneInsumos ? (form.insumos_estacion_detalle || null) : null,
+      ingresos_extras_monto: tieneIngresos ? (form.ingresos_extras_monto || 0) : 0,
+      ingresos_extras_detalle: tieneIngresos ? (form.ingresos_extras_detalle || null) : null,
+      tipo_ingreso_extra: tieneIngresos ? (form.tipo_ingreso_extra || null) : null,
+      dias_detenido_cliente: tieneIngresos && form.tipo_ingreso_extra === "estadia" ? (form.dias_detenido_cliente || 0) : 0,
       hoja_ruta_id: form.hoja_ruta_id || null,
     };
     try {
@@ -809,52 +821,6 @@ function ViajeModal({
               </select>
             </div>
           </div>
-          {isAdmin && (
-            <div className="bg-purple-50 border border-purple-200 rounded-xl p-4">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={tieneClienteFinal}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setTieneClienteFinal(checked);
-                    if (!checked) {
-                      setForm({ ...form, cliente_final_id: "", tarifa_bruta_cliente_final: 0, comision_externa: 0 });
-                    }
-                  }}
-                  className="w-4 h-4 accent-purple-600" />
-                <span className="text-sm font-bold text-purple-900">🎯 Cliente final distinto del facturado (ej: DONGJING facturado vía TL)</span>
-              </label>
-              {tieneClienteFinal && (
-                <div className="mt-3 space-y-3">
-                  <div className="text-[10px] text-purple-800 bg-white/60 rounded p-2">
-                    ℹ️ El <strong>Precio flete</strong> abajo sigue siendo tu ingreso NETO. Los campos de tarifa bruta y comisión son informativos — no se suman ni se restan.
-                  </div>
-                  <div>
-                    <label className={labelCls}>Cliente final / dueño de la carga *</label>
-                    <select value={form.cliente_final_id} onChange={(e) => setForm({ ...form, cliente_final_id: e.target.value })} className={inputCls}>
-                      <option value="">— Elegir cliente final —</option>
-                      {clientes.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-                    </select>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className={labelCls}>Tarifa bruta al cliente final (Gs.)</label>
-                      <input type="number" value={form.tarifa_bruta_cliente_final || ""}
-                        onChange={(e) => setForm({ ...form, tarifa_bruta_cliente_final: parseInt(e.target.value) || 0 })}
-                        placeholder="5950000" className={inputCls} />
-                      <div className="text-[10px] text-purple-700 mt-1">{fmtGs(form.tarifa_bruta_cliente_final || 0)} · informativo</div>
-                    </div>
-                    <div>
-                      <label className={labelCls}>Comisión externa (Gs.)</label>
-                      <input type="number" value={form.comision_externa || ""}
-                        onChange={(e) => setForm({ ...form, comision_externa: parseInt(e.target.value) || 0 })}
-                        placeholder="350000" className={inputCls} />
-                      <div className="text-[10px] text-purple-700 mt-1">{fmtGs(form.comision_externa || 0)} · quien absorbe (TL, otro)</div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
           <div className="bg-teus-hover_light border border-teus-border_light rounded-xl p-4">
             <div className="flex items-center gap-2 mb-3">
               <MapPin className="w-4 h-4 text-teus-accent" />
@@ -940,11 +906,6 @@ function ViajeModal({
                 </label>
               </div>
             </div>
-            {form.ruta_id && (
-              <div className="mt-3 text-xs text-teus-text_muted bg-white/50 rounded-lg px-3 py-2">
-                💡 {idaYVuelta ? "Cuenta km ida + vuelta al contador de mantenimiento" : "Solo cuenta km de ida"}. Podés editar el KM manualmente si tuviste desvío.
-              </div>
-            )}
           </div>
           <div className="bg-orange-50 border border-orange-200 rounded-xl p-4">
             <label className="flex items-center gap-2 cursor-pointer mb-3">
@@ -957,7 +918,7 @@ function ViajeModal({
                   }
                 }}
                 className="w-4 h-4" />
-              <span className="text-sm font-bold text-teus-text_dark">🤝 Este viaje usó camión externo (TL, Elvio, etc.)</span>
+              <span className="text-sm font-bold text-teus-text_dark">🤝 Team Externo</span>
             </label>
             {form.vehiculo_externo_id && (
               <div className="grid grid-cols-2 gap-3 mt-3">
@@ -970,8 +931,9 @@ function ViajeModal({
                       setForm({ ...form, vehiculo_externo_id: aliadoId, comision_recibida: aliadoId === "TL" ? Math.round(pagado * 0.05) : 0 });
                     }} required className={inputCls}>
                     <option value="">— Elegir —</option>
-                    <option value="TL">TL (David) — Socio 5% comisión</option>
-                    <option value="ELVIO">Elvio González — Compra/venta</option>
+                    <option value="TL">TL (David)</option>
+                    <option value="ELVIO">Elvio González</option>
+                    <option value="OTROS">Otros</option>
                   </select>
                 </div>
                 <div>
@@ -993,7 +955,7 @@ function ViajeModal({
                         className={inputCls} />
                     </div>
                     <div>
-                      <label className={labelCls}>Comisión recibida (auto TL)</label>
+                      <label className={labelCls}>Comisión recibida</label>
                       <input type="number" value={form.comision_recibida || ""}
                         onChange={(e) => setForm({ ...form, comision_recibida: parseInt(e.target.value) || 0 })}
                         className={inputCls} />
@@ -1018,6 +980,7 @@ function ViajeModal({
                 <label className={labelCls}>Proveedor</label>
                 <select value={form.proveedor_combustible_id} onChange={(e) => onProveedorChange(e.target.value)} className={inputCls}>
                   <option value="">— Elegir —</option>
+                  <option value={CONTADO_SENTINEL}>💵 Al contado</option>
                   {proveedores.map(p => <option key={p.id} value={p.id}>{p.nombre}{p.gs_por_litro ? ` (${p.gs_por_litro} Gs/L)` : ""}</option>)}
                 </select>
               </div>
@@ -1049,67 +1012,95 @@ function ViajeModal({
               </div>
             </div>
           </div>
-          <div className="bg-teus-hover_light border border-teus-border_light rounded-xl p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <div className="text-sm font-bold text-teus-text_dark">🛢️ Insumos extra en la estación (opcional)</div>
-              <div className="text-[10px] text-teus-text_muted">(aceite, refrigerante, líquido de freno, agua destilada)</div>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="col-span-2">
-                <label className={labelCls}>Descripción</label>
-                <input type="text" value={form.insumos_estacion_detalle || ""}
-                  onChange={(e) => setForm({ ...form, insumos_estacion_detalle: e.target.value })}
-                  placeholder="Ej: 2 lts aceite + 1 refrigerante"
-                  className={inputCls} />
+          <div className="bg-green-50 border border-green-200 rounded-xl p-4">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tieneInsumos}
+                onChange={(e) => {
+                  if (!e.target.checked) {
+                    setForm({ ...form, insumos_estacion_monto: 0, insumos_estacion_detalle: "" });
+                    setTieneInsumos(false);
+                  } else {
+                    setTieneInsumos(true);
+                  }
+                }}
+                className="w-4 h-4"
+              />
+              <span className="text-sm font-bold text-teus-text_dark">🛢️ Insumos extra en la estación</span>
+            </label>
+            {tieneInsumos && (
+              <div className="grid grid-cols-3 gap-3 mt-3">
+                <div className="col-span-2">
+                  <label className={labelCls}>Descripción</label>
+                  <input type="text" value={form.insumos_estacion_detalle || ""}
+                    onChange={(e) => setForm({ ...form, insumos_estacion_detalle: e.target.value })}
+                    placeholder="Ej: 2 lts aceite + 1 refrigerante"
+                    className={inputCls} />
+                </div>
+                <div>
+                  <label className={labelCls}>Monto (Gs.)</label>
+                  <input type="number" value={form.insumos_estacion_monto || ""}
+                    onChange={(e) => setForm({ ...form, insumos_estacion_monto: parseInt(e.target.value) || 0 })}
+                    className={inputCls} />
+                  <div className="text-[10px] text-teus-text_muted mt-1">{fmtGs(form.insumos_estacion_monto || 0)}</div>
+                </div>
               </div>
-              <div>
-                <label className={labelCls}>Monto (Gs.)</label>
-                <input type="number" value={form.insumos_estacion_monto || ""}
-                  onChange={(e) => setForm({ ...form, insumos_estacion_monto: parseInt(e.target.value) || 0 })}
-                  className={inputCls} />
-                <div className="text-[10px] text-teus-text_muted mt-1">{fmtGs(form.insumos_estacion_monto || 0)}</div>
-              </div>
-            </div>
+            )}
           </div>
           {isAdmin && (
             <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-3">
-                <div className="text-sm font-bold text-teus-text_dark">💰 Ingresos extras (opcional)</div>
-                <div className="text-[10px] text-teus-text_muted">(estadías, reintegros peaje, adicionales — cobra el cliente, suma a tu utilidad)</div>
-              </div>
-              <div className="grid grid-cols-4 gap-3">
-                <div>
-                  <label className={labelCls}>Tipo</label>
-                  <select value={form.tipo_ingreso_extra || ""}
-                    onChange={(e) => setForm({ ...form, tipo_ingreso_extra: e.target.value, dias_detenido_cliente: e.target.value === "estadia" ? form.dias_detenido_cliente : 0 })}
-                    className={inputCls}>
-                    <option value="">— No especificado —</option>
-                    {TIPOS_INGRESO_EXTRA.map(t => <option key={t.valor} value={t.valor}>{t.label}</option>)}
-                  </select>
-                </div>
-                <div className={form.tipo_ingreso_extra === "estadia" ? "" : "col-span-2"}>
-                  <label className={labelCls}>Descripción</label>
-                  <input type="text" value={form.ingresos_extras_detalle || ""}
-                    onChange={(e) => setForm({ ...form, ingresos_extras_detalle: e.target.value })}
-                    placeholder={form.tipo_ingreso_extra === "estadia" ? "Ej: Estadía 3 días puerto" : "Ej: Reintegro peajes"}
-                    className={inputCls} />
-                </div>
-                {form.tipo_ingreso_extra === "estadia" && (
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={tieneIngresos}
+                  onChange={(e) => {
+                    if (!e.target.checked) {
+                      setForm({ ...form, ingresos_extras_monto: 0, ingresos_extras_detalle: "", tipo_ingreso_extra: "", dias_detenido_cliente: 0 });
+                      setTieneIngresos(false);
+                    } else {
+                      setTieneIngresos(true);
+                    }
+                  }}
+                  className="w-4 h-4"
+                />
+                <span className="text-sm font-bold text-teus-text_dark">💰 Ingresos extras</span>
+              </label>
+              {tieneIngresos && (
+                <div className="grid grid-cols-4 gap-3 mt-3">
                   <div>
-                    <label className={labelCls}>Días detenido cliente</label>
-                    <input type="number" min="0" value={form.dias_detenido_cliente || ""}
-                      onChange={(e) => setForm({ ...form, dias_detenido_cliente: parseInt(e.target.value) || 0 })}
-                      placeholder="0" className={inputCls} />
+                    <label className={labelCls}>Tipo</label>
+                    <select value={form.tipo_ingreso_extra || ""}
+                      onChange={(e) => setForm({ ...form, tipo_ingreso_extra: e.target.value, dias_detenido_cliente: e.target.value === "estadia" ? form.dias_detenido_cliente : 0 })}
+                      className={inputCls}>
+                      <option value="">— No especificado —</option>
+                      {TIPOS_INGRESO_EXTRA.map(t => <option key={t.valor} value={t.valor}>{t.label}</option>)}
+                    </select>
                   </div>
-                )}
-                <div>
-                  <label className={labelCls}>Monto (Gs.)</label>
-                  <input type="number" value={form.ingresos_extras_monto || ""}
-                    onChange={(e) => setForm({ ...form, ingresos_extras_monto: parseInt(e.target.value) || 0 })}
-                    className={inputCls} />
-                  <div className="text-[10px] text-blue-700 font-bold mt-1">{fmtGs(form.ingresos_extras_monto || 0)}</div>
+                  <div className={form.tipo_ingreso_extra === "estadia" ? "" : "col-span-2"}>
+                    <label className={labelCls}>Descripción</label>
+                    <input type="text" value={form.ingresos_extras_detalle || ""}
+                      onChange={(e) => setForm({ ...form, ingresos_extras_detalle: e.target.value })}
+                      placeholder={form.tipo_ingreso_extra === "estadia" ? "Ej: Estadía 3 días puerto" : "Ej: Reintegro peajes"}
+                      className={inputCls} />
+                  </div>
+                  {form.tipo_ingreso_extra === "estadia" && (
+                    <div>
+                      <label className={labelCls}>Días detenido cliente</label>
+                      <input type="number" min="0" value={form.dias_detenido_cliente || ""}
+                        onChange={(e) => setForm({ ...form, dias_detenido_cliente: parseInt(e.target.value) || 0 })}
+                        placeholder="0" className={inputCls} />
+                    </div>
+                  )}
+                  <div>
+                    <label className={labelCls}>Monto (Gs.)</label>
+                    <input type="number" value={form.ingresos_extras_monto || ""}
+                      onChange={(e) => setForm({ ...form, ingresos_extras_monto: parseInt(e.target.value) || 0 })}
+                      className={inputCls} />
+                    <div className="text-[10px] text-blue-700 font-bold mt-1">{fmtGs(form.ingresos_extras_monto || 0)}</div>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
           {isAdmin && (
