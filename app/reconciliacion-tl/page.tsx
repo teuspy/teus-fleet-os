@@ -18,6 +18,7 @@ type Viaje = {
   litros: number;
   gs_por_litro: number;
   viatico: number;
+  viatico_pagado_personal: boolean;
   otros_costos: number;
   precio_pagado_al_externo: number;
   comision_recibida: number;
@@ -118,7 +119,10 @@ export default function ReconciliacionTLPage() {
     const totalInsumosEstacion = viajesCombustibleDavid.reduce((s, v) => s + (v.insumos_estacion_monto || 0), 0);
     const totalCombustible = combustibleViajes + combustibleRecargas + totalInsumosEstacion;
     const totalLitros = litrosViajes + litrosRecargas;
-    const totalViatico = viajesConCamionPropio.reduce((s, v) => s + (v.viatico || 0), 0);
+    // Solo viáticos que NO fueron pagados de bolsillo (preserva histórico, excluye viajes nuevos)
+    const totalViatico = viajesConCamionPropio
+      .filter(v => !v.viatico_pagado_personal)
+      .reduce((s, v) => s + (v.viatico || 0), 0);
     const viajesConCamionTL = viajes.filter(v => v.vehiculo_externo_id === "TL");
     const totalFletesConTL = viajesConCamionTL.reduce((s, v) => s + (v.precio_pagado_al_externo || v.precio_flete || 0), 0);
     const totalComision = viajesConCamionTL.reduce((s, v) => s + (v.comision_recibida || 0), 0);
@@ -191,10 +195,20 @@ export default function ReconciliacionTLPage() {
       const combRecDavid = rsDavid.reduce((s, r) => s + (r.monto_total || 0), 0);
       const litrosRDavid = rsDavid.reduce((s, r) => s + (r.litros || 0), 0);
       const insumosDavid = vsPropioDavid.reduce((s, v) => s + (v.insumos_estacion_monto || 0), 0);
-      const viaticosDavid = vsPropioDavid.reduce((s, v) => s + (v.viatico || 0), 0);
+      // Viáticos que SÍ cuentan con David (solo los que no se pagaron de bolsillo)
+      const viaticosDavid = vsPropioDavid
+        .filter(v => !v.viatico_pagado_personal)
+        .reduce((s, v) => s + (v.viatico || 0), 0);
       const otrosCostosDavid = vsPropioDavid.reduce((s, v) => s + (v.otros_costos || 0), 0);
 
-      const totalViat = vsPropio.reduce((s, v) => s + (v.viatico || 0), 0);
+      // Total viáticos que van al arreglo con David (excluye los pagados de bolsillo)
+      const totalViat = vsPropio
+        .filter(v => !v.viatico_pagado_personal)
+        .reduce((s, v) => s + (v.viatico || 0), 0);
+      // Total viáticos cargados en TODOS los viajes (info general, incluye los de bolsillo)
+      const totalViatBolsillo = vsPropio
+        .filter(v => v.viatico_pagado_personal)
+        .reduce((s, v) => s + (v.viatico || 0), 0);
       const totalComb = combViajesDavid + combRecDavid + insumosDavid;
       const totalFletesTL = vsTL.reduce((s, v) => s + (v.precio_pagado_al_externo || v.precio_flete || 0), 0);
       const totalCom = vsTL.reduce((s, v) => s + (v.comision_recibida || 0), 0);
@@ -223,12 +237,13 @@ export default function ReconciliacionTLPage() {
         ["  · En viajes propios (solo TL)", `${litrosVDavid} lts`, combViajesDavid],
         ["  · Recargas sueltas (solo TL)", `${litrosRDavid} lts`, combRecDavid],
         ["  · Insumos extra estación (solo TL)", "", insumosDavid],
-        ["Viáticos (todos los viajes propios)", "", totalViat],
+        ["Viáticos (solo los que NO se pagaron de bolsillo)", "", totalViat],
         ["Fletes con camión TL", `${vsTL.length} viajes`, totalFletesTL],
         ["Estadías con camión TL (100%)", "", estadiasTL],
         ["TOTAL DEBO", "", totalDebo],
         [""],
         ["INFO: Combustible en otros proveedores (NO cuenta con David)", "", combOtrosProveedores],
+        ["INFO: Viáticos pagados de bolsillo (NO cuentan con David)", "", totalViatBolsillo],
         [""],
         ["DAVID ME DEBE", "", "Monto (Gs.)"],
         ["Fletes hechos para TL", `${vsParaTL.length} viajes`, totalFletesPara],
@@ -251,11 +266,12 @@ export default function ReconciliacionTLPage() {
         const totalCombAll = vsPropio.reduce((s, v) => s + (v.costo_combustible || 0), 0);
         const totalInsAll = vsPropio.reduce((s, v) => s + (v.insumos_estacion_monto || 0), 0);
         const totalOtrosAll = vsPropio.reduce((s, v) => s + (v.otros_costos || 0), 0);
-        const totalGeneralAll = totalCombAll + totalViat + totalInsAll + totalOtrosAll;
+        const totalViatAll = vsPropio.reduce((s, v) => s + (v.viatico || 0), 0);
+        const totalGeneralAll = totalCombAll + totalViatAll + totalInsAll + totalOtrosAll;
         const totalGeneralDavid = combViajesDavid + viaticosDavid + insumosDavid + otrosCostosDavid;
 
         const viajesTodoJunto: any[][] = [
-          ["Fecha", "Chofer", "Cliente", "Ruta", "Contenedor", "Proveedor combustible", "Cuenta con David?", "Litros", "Gs/Litro", "Combustible", "Viático", "Insumos", "Otros costos", "TOTAL viaje"],
+          ["Fecha", "Chofer", "Cliente", "Ruta", "Contenedor", "Proveedor combustible", "Cuenta con David?", "Viático bolsillo?", "Litros", "Gs/Litro", "Combustible", "Viático", "Insumos", "Otros costos", "TOTAL viaje"],
           ...vsPropio.map(v => {
             const esDavid = esProveedorDavid(v.proveedor_combustible?.nombre);
             const combustible = v.costo_combustible || 0;
@@ -271,6 +287,7 @@ export default function ReconciliacionTLPage() {
               v.nro_contenedor || "-",
               v.proveedor_combustible?.nombre || "(sin proveedor)",
               esDavid ? "SÍ" : "NO",
+              v.viatico_pagado_personal ? "SÍ (de bolsillo)" : "NO",
               v.litros || 0,
               v.gs_por_litro || 0,
               combustible,
@@ -281,20 +298,20 @@ export default function ReconciliacionTLPage() {
             ];
           }),
           [],
-          ["TOTALES — SOLO viajes con David (Petrobras/TL) — Estos son los que van al arreglo:"],
-          ["", "", "", "", "", "", `${vsPropioDavid.length} viajes`, litrosVDavid, "", combViajesDavid, viaticosDavid, insumosDavid, otrosCostosDavid, totalGeneralDavid],
+          ["TOTALES — Lo que va al arreglo con David (combustible TL + viáticos NO de bolsillo):"],
+          ["", "", "", "", "", "", `${vsPropioDavid.length} viajes TL`, "", litrosVDavid, "", combViajesDavid, viaticosDavid, insumosDavid, otrosCostosDavid, totalGeneralDavid],
           [],
           ["TOTALES — TODOS los viajes propios (info general):"],
-          ["", "", "", "", "", "", `${vsPropio.length} viajes`, totalLitrosAll, "", totalCombAll, totalViat, totalInsAll, totalOtrosAll, totalGeneralAll],
+          ["", "", "", "", "", "", `${vsPropio.length} viajes`, "", totalLitrosAll, "", totalCombAll, totalViatAll, totalInsAll, totalOtrosAll, totalGeneralAll],
           [],
-          ["INFO: Viáticos SIEMPRE se le deben a David (retirados de su estación aunque el combustible sea de otro)."],
+          ["INFO: Viáticos pagados de bolsillo (marca SÍ en la columna) NO cuentan en el arreglo con David."],
           ["INFO: Combustible/Insumos/Otros costos de proveedores NO-TL NO cuentan en el arreglo con David."],
         ];
         const ws = XLSX.utils.aoa_to_sheet(viajesTodoJunto);
         ws["!cols"] = [
           { wch: 12 }, { wch: 22 }, { wch: 28 }, { wch: 28 }, { wch: 14 },
-          { wch: 26 }, { wch: 18 }, { wch: 10 }, { wch: 12 }, { wch: 14 },
-          { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 16 }
+          { wch: 26 }, { wch: 18 }, { wch: 18 }, { wch: 10 }, { wch: 12 },
+          { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 16 }
         ];
         XLSX.utils.book_append_sheet(wb, ws, "Viajes propios (todo junto)");
       }
@@ -445,7 +462,7 @@ export default function ReconciliacionTLPage() {
             <div className="font-bold mb-1">💸 YO LE DEBO A DAVID:</div>
             <ul className="space-y-0.5">
               <li>⛽ Combustible <b>SOLO en Petrobras Ypane / TL</b> (viajes + recargas + insumos)</li>
-              <li>💵 Viáticos que retiré (según ruta)</li>
+              <li>💵 Viáticos cargados a crédito con David (viajes históricos)</li>
               <li>🚛 Fletes con SUS camiones (flete completo)</li>
               <li>🕐 Estadías con SUS camiones (100%, sin comisión)</li>
             </ul>
@@ -489,7 +506,7 @@ export default function ReconciliacionTLPage() {
                   <div className="flex justify-between items-baseline">
                     <div>
                       <div className="text-xs uppercase font-bold text-red-700">💵 Viáticos</div>
-                      <div className="text-[10px] text-red-600 mt-0.5">retirados de la estación (bruto)</div>
+                      <div className="text-[10px] text-red-600 mt-0.5">solo los que se cargaron a crédito con David</div>
                     </div>
                     <div className="text-lg font-black text-red-900">{fmtGs(debitos.totalViatico)}</div>
                   </div>
@@ -614,6 +631,9 @@ export default function ReconciliacionTLPage() {
                     const esDavid = esProveedorDavid(v.proveedor_combustible?.nombre);
                     const rowClass = esDavid ? "" : "opacity-50";
                     const costClass = esDavid ? "text-red-600 font-bold" : "text-gray-400 line-through";
+                    const viaticoClass = v.viatico_pagado_personal
+                      ? "text-gray-400 line-through"
+                      : "text-red-600 font-bold";
                     return (
                       <tr key={v.id} className={`border-t border-teus-border_light ${rowClass}`}>
                         <td className="p-2">{fmtFecha(v.fecha)}</td>
@@ -626,7 +646,12 @@ export default function ReconciliacionTLPage() {
                         </td>
                         <td className="p-2 text-right">{v.litros}</td>
                         <td className={`p-2 text-right ${costClass}`}>{fmtGs(v.costo_combustible)}</td>
-                        <td className="p-2 text-right text-red-600 font-bold">{fmtGs(v.viatico)}</td>
+                        <td className={`p-2 text-right ${viaticoClass}`}>
+                          {fmtGs(v.viatico)}
+                          {v.viatico_pagado_personal && (v.viatico || 0) > 0 && (
+                            <span className="ml-1 text-[9px] bg-gray-200 text-gray-700 px-1 rounded font-bold no-underline">bolsillo</span>
+                          )}
+                        </td>
                         <td className={`p-2 text-right ${costClass}`}>{fmtGs(v.insumos_estacion_monto || 0)}</td>
                       </tr>
                     );
