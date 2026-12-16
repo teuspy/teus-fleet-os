@@ -14,6 +14,9 @@ const RUTAS_COORDINADOR = [
   "/recargas-combustible",
   "/informes-flota",
   "/flota",
+  "/vehiculos",
+  "/choferes",
+  "/radiografia",
 ];
 
 function esRutaPermitidaCoordinador(pathname: string): boolean {
