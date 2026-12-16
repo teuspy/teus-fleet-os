@@ -279,12 +279,7 @@ export default function RadiografiaPage() {
   const now = new Date();
   const [year, setYear] = useState<number>(now.getFullYear());
 
-  // Redirigir si no es admin
-  useEffect(() => {
-    if (!rolLoading && !isAdmin) {
-      router.replace("/hojas-de-ruta");
-    }
-  }, [rolLoading, isAdmin, router]);
+  // Radiografía abierta para admin y coordinador por igual
 
   // Cargar lista de vehículos y tipos de gasto al iniciar
   useEffect(() => {
@@ -470,7 +465,6 @@ export default function RadiografiaPage() {
       </div>
     );
   }
-  if (!isAdmin) return null;
 
   const configDef = vehiculo?.configuracion ? CONFIGURACIONES[vehiculo.configuracion] : null;
 
