@@ -42,15 +42,23 @@ export default function RankingEquiposPage() {
   const supabase = createClient();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [month, setMonth] = useState(now.getMonth() + 1); // 0 = Todo el año
   const [rankings, setRankings] = useState<Ranking[]>([]);
   const [gastosFijosTotal, setGastosFijosTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
+  const esAnio = month === 0;
+  const periodoLabel = esAnio ? `Año ${year}` : `${MESES[month - 1]} ${year}`;
+  const mesesEnPeriodo = esAnio ? 12 : 1;
+
   async function loadData() {
     setLoading(true);
-    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
-    const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+    const startDate = esAnio
+      ? `${year}-01-01`
+      : `${year}-${String(month).padStart(2, "0")}-01`;
+    const endDate = esAnio
+      ? `${year}-12-31`
+      : new Date(year, month, 0).toISOString().split("T")[0];
 
     const [vehsRes, chofRes, viajesRes, gastosRes, gfRes] = await Promise.all([
       supabase.from("vehiculos").select("id, alias, chapa, tipo").eq("activo", true).not("alias", "is", null),
@@ -66,13 +74,14 @@ export default function RankingEquiposPage() {
     const gastos = (gastosRes.data as unknown as GastoJoin[]) || [];
     const gastosFijos = (gfRes.data as GastoFijo[]) || [];
 
-    const totalFijos = gastosFijos.reduce((s, g) => s + (g.monto_mensual || 0), 0);
-    setGastosFijosTotal(totalFijos);
+    const totalFijosMensual = gastosFijos.reduce((s, g) => s + (g.monto_mensual || 0), 0);
+    const totalFijosPeriodo = totalFijosMensual * mesesEnPeriodo;
+    setGastosFijosTotal(totalFijosPeriodo);
 
     const tractos = vehiculos.filter(v => v.tipo === "tracto");
     const semis = vehiculos.filter(v => v.tipo === "semirremolque");
     const numEquipos = tractos.length || 1;
-    const fijoPorEquipo = totalFijos / numEquipos;
+    const fijoPorEquipo = totalFijosPeriodo / numEquipos;
 
     const rankingsData: Ranking[] = tractos.map(tracto => {
       const semi = semis.find(s => s.alias === tracto.alias);
@@ -129,11 +138,12 @@ export default function RankingEquiposPage() {
             <Trophy className="w-8 h-8 text-yellow-500" />
             Ranking de Equipos
           </h1>
-          <p className="text-sm text-teus-text_muted mt-1">Performance mensual · Utilidad neta = Bruta − Gastos fijos prorrateados</p>
+          <p className="text-sm text-teus-text_muted mt-1">Performance {esAnio ? "anual" : "mensual"} · Utilidad neta = Bruta − Gastos fijos prorrateados</p>
         </div>
         <div className="flex items-center gap-3 bg-teus-card_light border border-teus-border_light rounded-xl px-4 py-2 shadow-card">
           <Calendar className="w-4 h-4 text-teus-accent" />
           <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
+            <option value={0}>Todo el año</option>
             {MESES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
           </select>
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
@@ -155,19 +165,19 @@ export default function RankingEquiposPage() {
       ) : (
         <>
           <div className="grid grid-cols-5 gap-3 mb-6">
-            <KpiCard icon={<Truck className="w-4 h-4" />} label="Viajes mes" value={totales.viajes.toString()} sub="" color="blue" />
+            <KpiCard icon={<Truck className="w-4 h-4" />} label={esAnio ? "Viajes año" : "Viajes mes"} value={totales.viajes.toString()} sub="" color="blue" />
             <KpiCard icon={<DollarSign className="w-4 h-4" />} label="Facturación" value={fmtGsShort(totales.facturacion)} sub={fmtGs(totales.facturacion)} color="accent" />
             <KpiCard icon={<TrendingDown className="w-4 h-4" />} label="Gastos totales" value={fmtGsShort(totales.gastoTotal + gastosFijosTotal)} sub={fmtGs(totales.gastoTotal + gastosFijosTotal)} color="red" />
             <KpiCard icon={<TrendingUp className="w-4 h-4" />} label="Util. bruta" value={fmtGsShort(totales.utilBruta)} sub={fmtGs(totales.utilBruta)} color={totales.utilBruta >= 0 ? "green" : "red"} />
             <KpiCard icon={<TrendingUp className="w-4 h-4" />} label="Util. neta" value={fmtGsShort(totales.utilNeta)} sub={fmtGs(totales.utilNeta)} color={totales.utilNeta >= 0 ? "green" : "red"} />
           </div>
 
-          {rankings.length >= 3 && <Podio top3={rankings.slice(0, 3)} />}
+          {rankings.length >= 3 && <Podio top3={rankings.slice(0, 3)} esAnio={esAnio} />}
 
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6 text-sm">
             <div className="font-bold text-blue-900 mb-1">💡 Cálculo de utilidad neta</div>
             <div className="text-blue-800 text-xs">
-              Gastos fijos EQUIPOS del mes: <strong>{fmtGs(gastosFijosTotal)}</strong> ·
+              Gastos fijos EQUIPOS {esAnio ? "del año" : "del mes"}: <strong>{fmtGs(gastosFijosTotal)}</strong> ·
               Prorrateo entre {rankings.length} equipos: <strong>{fmtGs(gastosFijosTotal / (rankings.length || 1))}</strong> por equipo
               {gastosFijosTotal === 0 && <span className="ml-2 text-blue-600">(No hay gastos fijos activos con "Aplica a: Equipos")</span>}
             </div>
@@ -175,7 +185,7 @@ export default function RankingEquiposPage() {
 
           <div className="bg-teus-card_light border border-teus-border_light rounded-xl overflow-hidden shadow-card">
             <div className="px-5 py-3 bg-teus-bg_soft border-b border-teus-border_light flex items-center justify-between">
-              <div className="text-sm font-bold text-teus-text_dark">🏆 Ranking completo — {MESES[month - 1]} {year}</div>
+              <div className="text-sm font-bold text-teus-text_dark">🏆 Ranking completo — {periodoLabel}</div>
               <div className="text-xs text-teus-text_muted">Ordenado por utilidad neta</div>
             </div>
             <div className="overflow-x-auto">
@@ -228,13 +238,13 @@ function KpiCard({ icon, label, value, sub, color }: { icon: React.ReactNode; la
   );
 }
 
-function Podio({ top3 }: { top3: Ranking[] }) {
+function Podio({ top3, esAnio }: { top3: Ranking[]; esAnio: boolean }) {
   const first = top3[0];
   const second = top3[1];
   const third = top3[2];
   return (
     <div className="bg-gradient-to-b from-yellow-50 via-white to-orange-50 border border-teus-border_light rounded-2xl p-6 mb-6 shadow-card">
-      <div className="text-center text-sm font-bold text-teus-text_muted uppercase tracking-widest mb-4">🏆 Podio del mes</div>
+      <div className="text-center text-sm font-bold text-teus-text_muted uppercase tracking-widest mb-4">🏆 Podio {esAnio ? "del año" : "del mes"}</div>
       <div className="grid grid-cols-3 gap-4 items-end">
         <PodioCard rank={2} data={second} color="silver" height="h-40" />
         <PodioCard rank={1} data={first} color="gold" height="h-52" />
