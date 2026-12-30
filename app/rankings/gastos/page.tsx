@@ -38,16 +38,23 @@ export default function RankingGastosPage() {
   const supabase = createClient();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [month, setMonth] = useState(now.getMonth() + 1); // 0 = Todo el año
   const [rankings, setRankings] = useState<RankingGasto[]>([]);
   const [allGastos, setAllGastos] = useState<Gasto[]>([]);
   const [loading, setLoading] = useState(true);
   const [drillCategoria, setDrillCategoria] = useState<string | null>(null);
 
+  const esAnio = month === 0;
+  const periodoLabel = esAnio ? `Año ${year}` : `${MESES[month - 1]} ${year}`;
+
   async function loadData() {
     setLoading(true);
-    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
-    const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+    const startDate = esAnio
+      ? `${year}-01-01`
+      : `${year}-${String(month).padStart(2, "0")}-01`;
+    const endDate = esAnio
+      ? `${year}-12-31`
+      : new Date(year, month, 0).toISOString().split("T")[0];
 
     const { data } = await supabase.from("gastos")
       .select("tipo_gasto, monto, proveedor_id, concepto, fecha, proveedor:proveedor_id(nombre)")
@@ -98,6 +105,7 @@ export default function RankingGastosPage() {
         <div className="flex items-center gap-3 bg-teus-card_light border border-teus-border_light rounded-xl px-4 py-2 shadow-card">
           <Calendar className="w-4 h-4 text-teus-accent" />
           <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
+            <option value={0}>Todo el año</option>
             {MESES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
           </select>
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
@@ -120,7 +128,7 @@ export default function RankingGastosPage() {
         <>
           <div className="grid grid-cols-3 gap-3 mb-6">
             <div className="bg-red-50 border border-red-200 rounded-xl p-4">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase text-red-700"><TrendingDown className="w-4 h-4" />Total gasto mes</div>
+              <div className="flex items-center gap-2 text-xs font-bold uppercase text-red-700"><TrendingDown className="w-4 h-4" />Total gasto {esAnio ? "año" : "mes"}</div>
               <div className="text-2xl font-black mt-1 text-red-900">{fmtGs(totales.totalGasto)}</div>
             </div>
             <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
@@ -187,7 +195,7 @@ export default function RankingGastosPage() {
 
           <div className="bg-teus-card_light border border-teus-border_light rounded-xl overflow-hidden shadow-card">
             <div className="px-5 py-3 bg-teus-bg_soft border-b border-teus-border_light">
-              <div className="text-sm font-bold text-teus-text_dark">💸 Ranking completo — {MESES[month - 1]} {year}</div>
+              <div className="text-sm font-bold text-teus-text_dark">💸 Ranking completo — {periodoLabel}</div>
             </div>
             <table className="w-full text-sm">
               <thead className="bg-teus-bg_soft text-xs uppercase text-teus-text_muted">
@@ -308,8 +316,8 @@ function DrillDownModal({ categoria, gastos, onClose }: { categoria: string; gas
 
         <div className="p-6">
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-5 text-sm text-blue-900">
-            💡 <strong>Consejo de negociación:</strong> El proveedor #1 tiene el 
-            <strong className="mx-1">{proveedores[0]?.pct.toFixed(1)}%</strong> 
+            💡 <strong>Consejo de negociación:</strong> El proveedor #1 tiene el
+            <strong className="mx-1">{proveedores[0]?.pct.toFixed(1)}%</strong>
             de tu gasto en {categoria}. Es tu mejor candidato para pedir descuento por volumen.
           </div>
 
