@@ -18,7 +18,7 @@ export default function DashboardPage() {
   const supabase = createClient();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [month, setMonth] = useState(now.getMonth() + 1); // 0 = Todo el año
   const [loading, setLoading] = useState(true);
 
   const [data, setData] = useState({
@@ -38,10 +38,20 @@ export default function DashboardPage() {
     statsPorEquipo: {} as Record<string, EquipoStats>,
   });
 
+  // Meses en el período (1 si elegiste un mes, 12 si elegiste "Todo el año")
+  const mesesEnPeriodo = month > 0 ? 1 : 12;
+  const esAnio = month === 0;
+  const periodoLabel = esAnio ? `Año ${year}` : `${MESES_ES[month - 1]} ${year}`;
+  const periodoLabelLong = esAnio ? `Año ${year}` : `${MESES_ES[month - 1]} de ${year}`;
+
   async function loadData() {
     setLoading(true);
-    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
-    const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+    const startDate = esAnio
+      ? `${year}-01-01`
+      : `${year}-${String(month).padStart(2, "0")}-01`;
+    const endDate = esAnio
+      ? `${year}-12-31`
+      : new Date(year, month, 0).toISOString().split("T")[0];
 
     const [
       { count: vehiculosCount },
@@ -76,7 +86,8 @@ export default function DashboardPage() {
 
     const tractos = vehiculos || [];
     const numEquipos = tractos.length || 1;
-    const fijoPorEquipo = gfEquipos / numEquipos;
+    // Para año completo: multiplicar gastos fijos por 12 meses
+    const fijoPorEquipo = (gfEquipos * mesesEnPeriodo) / numEquipos;
     const statsPorEquipo: Record<string, EquipoStats> = {};
 
     tractos.forEach((v: any) => {
@@ -119,11 +130,12 @@ export default function DashboardPage() {
 
   useEffect(() => { loadData(); }, [year, month]);
 
-  const totalGastosFijos = data.totalGastosFijosEquipos + data.totalGastosFijosOficina;
-  const utilidadNeta = data.utilidadBrutaMes - data.totalGastosFlota - data.totalRecargasSueltas - totalGastosFijos;
+  // Gastos fijos totales del período (×12 si es año completo)
+  const totalGastosFijosPeriodo = (data.totalGastosFijosEquipos + data.totalGastosFijosOficina) * mesesEnPeriodo;
+  const utilidadNeta = data.utilidadBrutaMes - data.totalGastosFlota - data.totalRecargasSueltas - totalGastosFijosPeriodo;
   const margenBruto = data.facturacionMes ? (data.utilidadBrutaMes / data.facturacionMes) * 100 : 0;
   const margenNeto = data.facturacionMes ? (utilidadNeta / data.facturacionMes) * 100 : 0;
-  const breakEven = data.facturacionMes > 0 && data.totalViajesMes > 0 ? Math.ceil(totalGastosFijos / (data.facturacionMes / data.totalViajesMes)) : 0;
+  const breakEven = data.facturacionMes > 0 && data.totalViajesMes > 0 ? Math.ceil(totalGastosFijosPeriodo / (data.facturacionMes / data.totalViajesMes)) : 0;
 
   const kpis = [
     { label: "Vehículos activos", value: data.vehiculosCount, icon: Truck, sub: "Tractos + Semirremolques" },
@@ -138,7 +150,7 @@ export default function DashboardPage() {
         <div>
           <h1 className="text-3xl font-black tracking-tight text-teus-text_dark">
             Dashboard <span className="text-teus-accent">·</span>{" "}
-            <span className="text-teus-text_muted font-semibold">{MESES_ES[month - 1]} de {year}</span>
+            <span className="text-teus-text_muted font-semibold">{periodoLabelLong}</span>
           </h1>
           <p className="text-sm text-teus-text_muted mt-1">Bienvenido de vuelta 👋</p>
         </div>
@@ -146,6 +158,7 @@ export default function DashboardPage() {
           <div className="flex items-center gap-2 bg-teus-card_light border border-teus-border_light rounded-xl px-3 py-2 shadow-card">
             <Calendar className="w-4 h-4 text-teus-accent" />
             <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
+              <option value={0}>Todo el año</option>
               {MESES_ES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
             </select>
             <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
@@ -161,14 +174,14 @@ export default function DashboardPage() {
       {loading && (
         <div className="flex items-center gap-2 text-xs text-teus-text_muted mb-4">
           <Loader2 className="w-3 h-3 animate-spin" />
-          Cargando datos de {MESES_ES[month - 1]} {year}...
+          Cargando datos de {periodoLabel}...
         </div>
       )}
 
       <div className="grid grid-cols-4 gap-4 mb-6">
         <Link href="/viajes" className="bg-teus-card_light border border-teus-border_light rounded-2xl p-5 shadow-card hover:-translate-y-1 hover:shadow-card-hover hover:border-teus-accent transition-all">
           <div className="flex items-start justify-between mb-2">
-            <div className="text-[11px] text-teus-text_muted uppercase tracking-[1.5px] font-bold">Viajes del mes</div>
+            <div className="text-[11px] text-teus-text_muted uppercase tracking-[1.5px] font-bold">{esAnio ? "Viajes del año" : "Viajes del mes"}</div>
             <div className="w-10 h-10 rounded-xl bg-teus-accent/10 flex items-center justify-center"><ClipboardList className="w-5 h-5 text-teus-accent" /></div>
           </div>
           <div className="text-4xl font-black tracking-tight text-teus-text_dark">{data.totalViajesMes}</div>
@@ -180,7 +193,7 @@ export default function DashboardPage() {
             <div className="w-10 h-10 rounded-xl bg-teus-accent/10 flex items-center justify-center"><DollarSign className="w-5 h-5 text-teus-accent" /></div>
           </div>
           <div className="text-2xl font-black tracking-tight text-teus-text_dark">{fmtGs(data.facturacionMes)}</div>
-          <div className="text-xs text-teus-text_soft mt-1">Ingresos del mes</div>
+          <div className="text-xs text-teus-text_soft mt-1">{esAnio ? "Ingresos del año" : "Ingresos del mes"}</div>
         </div>
         <div className="bg-teus-card_light border border-teus-border_light rounded-2xl p-5 shadow-card">
           <div className="flex items-start justify-between mb-2">
@@ -196,25 +209,25 @@ export default function DashboardPage() {
             <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${utilidadNeta >= 0 ? "bg-teus-accent" : "bg-teus-danger"}`}><Wallet className="w-5 h-5 text-white" /></div>
           </div>
           <div className={`text-2xl font-black tracking-tight ${utilidadNeta >= 0 ? "text-teus-text_dark" : "text-teus-danger"}`}>{fmtGs(utilidadNeta)}</div>
-          <div className="text-[10px] text-teus-text_soft mt-1">Bruta − Gastos flota − Recargas − Gastos fijos ({margenNeto.toFixed(1)}%)</div>
+          <div className="text-[10px] text-teus-text_soft mt-1">Bruta − Gastos flota − Recargas − Gastos fijos{esAnio ? " ×12" : ""} ({margenNeto.toFixed(1)}%)</div>
         </div>
       </div>
 
       <div className="grid grid-cols-3 gap-4 mb-6">
         <div className="bg-gradient-to-br from-teus-accent/10 to-green-100 border border-teus-accent/30 rounded-2xl p-5 shadow-card">
           <div className="text-[11px] text-teus-accent-dark uppercase tracking-[2px] font-black flex items-center gap-2">
-            <Truck className="w-4 h-4" /> Gastos Fijos EQUIPOS
+            <Truck className="w-4 h-4" /> Gastos Fijos EQUIPOS {esAnio && <span className="text-[9px] text-teus-text_muted">(anual)</span>}
           </div>
-          <div className="text-3xl font-black mt-2 text-teus-text_dark">{fmtGs(data.totalGastosFijosEquipos)}</div>
+          <div className="text-3xl font-black mt-2 text-teus-text_dark">{fmtGs(data.totalGastosFijosEquipos * mesesEnPeriodo)}</div>
           <div className="text-xs text-teus-text_muted mt-1">
-            Prorrateo entre 6 tractos: <strong>{fmtGs(data.totalGastosFijosEquipos / 6)}</strong>/equipo
+            Prorrateo entre 6 tractos: <strong>{fmtGs((data.totalGastosFijosEquipos * mesesEnPeriodo) / 6)}</strong>/equipo
           </div>
         </div>
         <div className="bg-gradient-to-br from-gray-200 to-gray-300 border border-gray-300 rounded-2xl p-5 shadow-card">
           <div className="text-[11px] text-gray-700 uppercase tracking-[2px] font-black flex items-center gap-2">
-            <Building2 className="w-4 h-4" /> Gastos Fijos OFICINA
+            <Building2 className="w-4 h-4" /> Gastos Fijos OFICINA {esAnio && <span className="text-[9px] text-teus-text_muted">(anual)</span>}
           </div>
-          <div className="text-3xl font-black mt-2 text-teus-text_dark">{fmtGs(data.totalGastosFijosOficina)}</div>
+          <div className="text-3xl font-black mt-2 text-teus-text_dark">{fmtGs(data.totalGastosFijosOficina * mesesEnPeriodo)}</div>
           <div className="text-xs text-teus-text_muted mt-1">NO se prorratea a equipos, sí afecta utilidad empresa</div>
         </div>
         <div className="bg-gradient-to-br from-amber-100 to-orange-200 border border-amber-400 rounded-2xl p-5 shadow-card">
@@ -223,7 +236,7 @@ export default function DashboardPage() {
           </div>
           <div className="text-3xl font-black mt-2 text-teus-text_dark">{fmtGs(data.totalRecargasSueltas)}</div>
           <div className="text-xs text-teus-text_muted mt-1">
-            Recargas sueltas del mes (impactan utilidad neta)
+            {esAnio ? "Recargas sueltas del año (impactan utilidad neta)" : "Recargas sueltas del mes (impactan utilidad neta)"}
           </div>
         </div>
       </div>
@@ -231,10 +244,10 @@ export default function DashboardPage() {
       <div className="bg-teus-card_light border border-teus-border_light rounded-2xl p-5 mb-6 shadow-card">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-[11px] text-teus-text_muted uppercase tracking-[2px] font-black">Break-even del mes</div>
+            <div className="text-[11px] text-teus-text_muted uppercase tracking-[2px] font-black">{esAnio ? "Break-even del año" : "Break-even del mes"}</div>
             <div className="text-3xl font-black mt-1 text-teus-text_dark">{breakEven || "—"} viajes</div>
             <div className="text-xs text-teus-text_muted mt-1">
-              Viajes necesarios para cubrir gastos fijos totales ({fmtGs(totalGastosFijos)})
+              Viajes necesarios para cubrir gastos fijos totales ({fmtGs(totalGastosFijosPeriodo)})
             </div>
           </div>
           <div className="text-right">
@@ -272,7 +285,7 @@ export default function DashboardPage() {
           <div>
             <div className="text-lg font-bold text-teus-text_dark flex items-center gap-2">
               <Truck className="w-5 h-5 text-teus-accent" />
-              Flota — Tractocamiones activos ({MESES_ES[month - 1]} {year})
+              Flota — Tractocamiones activos ({periodoLabel})
             </div>
             <div className="text-xs text-teus-text_muted mt-0.5">{data.vehiculos.length} equipos en operación</div>
           </div>
@@ -296,7 +309,7 @@ export default function DashboardPage() {
                     <div className="text-lg font-bold text-teus-text_dark">{stats.viajes}</div>
                   </div>
                   <div>
-                    <div className="text-[9px] uppercase text-teus-text_soft font-bold">Km del mes</div>
+                    <div className="text-[9px] uppercase text-teus-text_soft font-bold">{esAnio ? "Km del año" : "Km del mes"}</div>
                     <div className="text-lg font-bold text-teus-accent">{stats.km.toLocaleString("es-PY")}</div>
                   </div>
                 </div>
