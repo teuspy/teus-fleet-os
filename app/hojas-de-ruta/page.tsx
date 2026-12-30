@@ -21,6 +21,7 @@ type ViajePrefill = {
   nro_contenedor: string | null;
   proveedor_combustible_id: string | null;
   hoja_ruta_id: string | null;
+  origen: string | null;
 };
 
 type HojaRuta = {
@@ -60,6 +61,62 @@ type HojaRuta = {
 const TIPOS_CONTENEDOR = ["DRY 20'", "DRY 40'", "DRY 40' HC", "Reefer 20'", "Reefer 40'", "Open Top", "Flat Rack", "Carga suelta"];
 const TERMINALES = ["TERPORT - Villeta", "PSF - Puerto Seguro Fluvial", "CAACUPEMI", "FENIX", "SAN JOSE", "Otro"];
 const CHOFER_EXTERNO_VALUE = "__externo__";
+
+// Normaliza texto: mayúsculas, sin acentos, sin puntuación extra
+function norm(s: string): string {
+  return s
+    .toUpperCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[.\-·_/\\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Intenta matchear el origen del viaje con un terminal de la lista.
+// Reconoce variantes y errores comunes (PHOENIX ≈ FENIX, acentos, guiones, etc.).
+function matchTerminal(origen: string | null | undefined): string {
+  if (!origen || !origen.trim()) return "";
+  const o = norm(origen);
+
+  // Alias conocidos (lado izquierdo = lo que puede escribir el user en el origen)
+  const ALIASES: Record<string, string> = {
+    "PHOENIX": "FENIX",
+    "FENIX": "FENIX",
+    "PSF": "PSF",
+    "TERPORT": "TERPORT",
+    "CAACUPEMI": "CAACUPEMI",
+    "KM 8 CDE": "CAACUPEMI", // KM 8 en CDE = CAACUPEMI
+    "KM8 CDE": "CAACUPEMI",
+    "SAN JOSE": "SAN JOSE",
+  };
+
+  // 1) Match exacto por alias conocido
+  for (const [key, mapTo] of Object.entries(ALIASES)) {
+    if (o === key || o.startsWith(key + " ") || o.endsWith(" " + key) || o.includes(" " + key + " ")) {
+      const found = TERMINALES.find(t => norm(t).startsWith(mapTo));
+      if (found) return found;
+    }
+  }
+
+  // 2) Match por primera palabra del terminal (antes de " - ")
+  for (const t of TERMINALES) {
+    const key = norm(t).split(" ")[0]; // "TERPORT", "PSF", "CAACUPEMI", etc.
+    if (o === key || o.startsWith(key) || key === o.split(" ")[0]) {
+      return t;
+    }
+  }
+
+  // 3) Último intento: substring directo
+  for (const t of TERMINALES) {
+    const tN = norm(t);
+    if (tN.includes(o) || o.includes(tN.split(" ")[0])) {
+      return t;
+    }
+  }
+
+  return "";
+}
 
 const ESTADOS: Record<string, { label: string; bg: string; text: string }> = {
   emitida: { label: "Emitida", bg: "bg-green-100", text: "text-green-800" },
@@ -194,7 +251,7 @@ function HojasDeRutaPageContent() {
       (async () => {
         const { data: viaje } = await supabase
           .from("viajes")
-          .select("id, fecha, cliente_id, chofer_id, vehiculo_id, nro_contenedor, proveedor_combustible_id, hoja_ruta_id")
+          .select("id, fecha, cliente_id, chofer_id, vehiculo_id, nro_contenedor, proveedor_combustible_id, hoja_ruta_id, origen")
           .eq("id", fromViaje)
           .single();
         if (viaje) {
@@ -214,6 +271,8 @@ function HojasDeRutaPageContent() {
             setEditando(null);
             setPrefillViaje(viaje as ViajePrefill);
             await fetchProximoNumero();
+            // Intentar auto-seleccionar terminal según el origen del viaje
+            const terminalAuto = matchTerminal(viaje.origen);
             setForm(f => ({
               ...f,
               cliente_id: viaje.cliente_id || "",
@@ -222,6 +281,7 @@ function HojasDeRutaPageContent() {
               nro_contenedor: viaje.nro_contenedor || "",
               retiro_fecha: viaje.fecha?.split("T")[0] || "",
               estacion_combustible_id: viaje.proveedor_combustible_id || "",
+              retiro_lugar: terminalAuto,
             }));
             // Si trae nro_contenedor lo mostramos en opcionales
             if (viaje.nro_contenedor) setShowOpcionales(true);
@@ -831,9 +891,10 @@ function HojasDeRutaPageContent() {
               <div className="mb-4 bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 flex items-start gap-2">
                 <FileText className="w-4 h-4 flex-shrink-0 mt-0.5" />
                 <div>
-                  Esta hoja se está generando a partir de un viaje. Se precargaron cliente, chofer, vehículo y contenedor.
+                  Esta hoja se está generando a partir de un viaje. Se precargaron cliente, chofer, vehículo, contenedor
+                  {form.retiro_lugar && <> y <strong>puerto de retiro</strong> (desde el origen del viaje)</>}.
                   Al guardar, ambos quedarán vinculados automáticamente.
-                  <strong className="block mt-1">Completá puerto de retiro, dirección de entrega y estación de combustible si corresponde.</strong>
+                  <strong className="block mt-1">Completá la dirección de entrega y estación de combustible si corresponde.</strong>
                 </div>
               </div>
             )}
@@ -911,7 +972,12 @@ function HojasDeRutaPageContent() {
                 <div className="text-[11px] uppercase font-bold text-teus-accent tracking-widest mb-2">Retiro</div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-bold text-teus-text_dark">Puerto / terminal</label>
+                    <label className="text-xs font-bold text-teus-text_dark">
+                      Puerto / terminal
+                      {prefillViaje && form.retiro_lugar && (
+                        <span className="ml-1 text-[9px] font-normal text-teus-accent">(auto desde origen del viaje)</span>
+                      )}
+                    </label>
                     <select value={form.retiro_lugar} onChange={e => setForm({ ...form, retiro_lugar: e.target.value })}
                       className="w-full bg-white border rounded-lg px-3 py-2 text-sm mt-1">
                       <option value="">Elegir terminal...</option>
