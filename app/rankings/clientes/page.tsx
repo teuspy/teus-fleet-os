@@ -48,14 +48,21 @@ export default function RankingClientesPage() {
   const supabase = createClient();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [month, setMonth] = useState(now.getMonth() + 1); // 0 = Todo el año
   const [rankings, setRankings] = useState<RankingCliente[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const esAnio = month === 0;
+  const periodoLabel = esAnio ? `Año ${year}` : `${MESES[month - 1]} ${year}`;
+
   async function loadData() {
     setLoading(true);
-    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
-    const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+    const startDate = esAnio
+      ? `${year}-01-01`
+      : `${year}-${String(month).padStart(2, "0")}-01`;
+    const endDate = esAnio
+      ? `${year}-12-31`
+      : new Date(year, month, 0).toISOString().split("T")[0];
 
     const [clientRes, viajesRes] = await Promise.all([
       supabase.from("clientes").select("id, nombre"),
@@ -110,6 +117,7 @@ export default function RankingClientesPage() {
         <div className="flex items-center gap-3 bg-teus-card_light border border-teus-border_light rounded-xl px-4 py-2 shadow-card">
           <Calendar className="w-4 h-4 text-teus-accent" />
           <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
+            <option value={0}>Todo el año</option>
             {MESES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
           </select>
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
@@ -171,7 +179,7 @@ export default function RankingClientesPage() {
           {/* Tabla completa */}
           <div className="bg-teus-card_light border border-teus-border_light rounded-xl overflow-hidden shadow-card">
             <div className="px-5 py-3 bg-teus-bg_soft border-b border-teus-border_light">
-              <div className="text-sm font-bold text-teus-text_dark">👥 Ranking completo — {MESES[month - 1]} {year}</div>
+              <div className="text-sm font-bold text-teus-text_dark">👥 Ranking completo — {periodoLabel}</div>
             </div>
             <table className="w-full text-sm">
               <thead className="bg-teus-bg_soft text-xs uppercase text-teus-text_muted">
