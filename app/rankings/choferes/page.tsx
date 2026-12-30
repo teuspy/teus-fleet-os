@@ -42,15 +42,23 @@ export default function RankingChoferesPage() {
   const supabase = createClient();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [month, setMonth] = useState(now.getMonth() + 1); // 0 = Todo el año
   const [rankings, setRankings] = useState<RankingChofer[]>([]);
   const [gastosFijosTotal, setGastosFijosTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
+  const esAnio = month === 0;
+  const periodoLabel = esAnio ? `Año ${year}` : `${MESES[month - 1]} ${year}`;
+  const mesesEnPeriodo = esAnio ? 12 : 1;
+
   async function loadData() {
     setLoading(true);
-    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
-    const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+    const startDate = esAnio
+      ? `${year}-01-01`
+      : `${year}-${String(month).padStart(2, "0")}-01`;
+    const endDate = esAnio
+      ? `${year}-12-31`
+      : new Date(year, month, 0).toISOString().split("T")[0];
 
     const [chofRes, vehsRes, viajesRes, gastosRes, gfRes] = await Promise.all([
       supabase.from("choferes").select("id, nombre_completo, vehiculo_asignado_id").eq("activo", true),
@@ -66,12 +74,13 @@ export default function RankingChoferesPage() {
     const gastos = (gastosRes.data as unknown as GastoJoin[]) || [];
     const gastosFijos = (gfRes.data as GastoFijo[]) || [];
 
-    const totalFijos = gastosFijos.reduce((s, g) => s + (g.monto_mensual || 0), 0);
-    setGastosFijosTotal(totalFijos);
+    const totalFijosMensual = gastosFijos.reduce((s, g) => s + (g.monto_mensual || 0), 0);
+    const totalFijosPeriodo = totalFijosMensual * mesesEnPeriodo;
+    setGastosFijosTotal(totalFijosPeriodo);
 
     const tractos = vehiculos.filter(v => v.tipo === "tracto");
     const numEquipos = tractos.length || 1;
-    const fijoPorEquipo = totalFijos / numEquipos;
+    const fijoPorEquipo = totalFijosPeriodo / numEquipos;
 
     const rankingsData: RankingChofer[] = choferes.map(chofer => {
       const tracto = tractos.find(t => t.id === chofer.vehiculo_asignado_id);
@@ -121,11 +130,12 @@ export default function RankingChoferesPage() {
             <Medal className="w-8 h-8 text-yellow-500" />
             Ranking de Choferes
           </h1>
-          <p className="text-sm text-teus-text_muted mt-1">Performance mensual por chofer · Utilidad NETA con gastos fijos prorrateados</p>
+          <p className="text-sm text-teus-text_muted mt-1">Performance {esAnio ? "anual" : "mensual"} por chofer · Utilidad NETA con gastos fijos prorrateados</p>
         </div>
         <div className="flex items-center gap-3 bg-teus-card_light border border-teus-border_light rounded-xl px-4 py-2 shadow-card">
           <Calendar className="w-4 h-4 text-teus-accent" />
           <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
+            <option value={0}>Todo el año</option>
             {MESES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
           </select>
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="bg-white border border-teus-border_light rounded-lg px-3 py-1.5 text-sm font-semibold focus:outline-none focus:border-teus-accent">
@@ -164,7 +174,7 @@ export default function RankingChoferesPage() {
           </div>
 
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 mb-6 text-xs text-blue-800">
-            💡 Fijo prorrateado por equipo: <strong>{fmtGs(gastosFijosTotal / (Math.max(rankings.filter(r => r.equipo !== "Sin asignar").length, 1)))}</strong>/mes.
+            💡 Fijo prorrateado por equipo: <strong>{fmtGs(gastosFijosTotal / (Math.max(rankings.filter(r => r.equipo !== "Sin asignar").length, 1)))}</strong>/{esAnio ? "año" : "mes"}.
             {gastosFijosTotal === 0 && <span className="ml-2 text-blue-600">(Sin gastos fijos "equipos" activos)</span>}
           </div>
 
@@ -200,7 +210,7 @@ export default function RankingChoferesPage() {
 
           <div className="bg-teus-card_light border border-teus-border_light rounded-xl overflow-hidden shadow-card">
             <div className="px-5 py-3 bg-teus-bg_soft border-b border-teus-border_light">
-              <div className="text-sm font-bold text-teus-text_dark">🏁 Ranking completo — {MESES[month - 1]} {year}</div>
+              <div className="text-sm font-bold text-teus-text_dark">🏁 Ranking completo — {periodoLabel}</div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
