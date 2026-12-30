@@ -10,17 +10,21 @@ type Proveedor = { id: string; nombre: string; gs_por_litro: number | null; tipo
 type Recarga = {
   id: string;
   fecha: string;
-  vehiculo_id: string;
+  vehiculo_id: string | null;
+  tercero_nombre: string | null;
   proveedor_id: string;
   litros: number;
   gs_por_litro: number;
   monto_total: number;
   observacion: string | null;
-  vehiculos?: { chapa: string; alias: string | null };
+  vehiculos?: { chapa: string; alias: string | null } | null;
   proveedores?: { nombre: string };
 };
 
 const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+
+// Sentinel para "equipo de tercero" en el dropdown de vehículo
+const TERCERO_SENTINEL = "__TERCERO__";
 
 function fmtFecha(fechaStr: string) {
   if (!fechaStr) return "";
@@ -73,7 +77,8 @@ export default function RecargasCombustiblePage() {
         .gte("fecha", desde)
         .lt("fecha", hasta)
         .order("fecha", { ascending: false }),
-      supabase.from("vehiculos").select("id, chapa, alias, tipo").eq("activo", true).order("chapa"),
+      // Solo tractocamiones propios (no semirremolques)
+      supabase.from("vehiculos").select("id, chapa, alias, tipo").eq("activo", true).eq("tipo", "tracto").order("alias"),
       supabase.from("proveedores").select("id, nombre, gs_por_litro, tipo").eq("activo", true).order("nombre"),
     ]);
 
@@ -87,9 +92,13 @@ export default function RecargasCombustiblePage() {
 
   const filtered = useMemo(() => {
     return recargas.filter((r) => {
-      if (filterVeh !== "todos" && r.vehiculo_id !== filterVeh) return false;
+      if (filterVeh === "terceros") {
+        if (r.vehiculo_id) return false;
+      } else if (filterVeh !== "todos" && r.vehiculo_id !== filterVeh) {
+        return false;
+      }
       if (filterProv !== "todos" && r.proveedor_id !== filterProv) return false;
-      if (search && !`${r.vehiculos?.chapa || ""} ${r.vehiculos?.alias || ""} ${r.proveedores?.nombre || ""} ${r.observacion || ""}`.toLowerCase().includes(search.toLowerCase())) return false;
+      if (search && !`${r.vehiculos?.chapa || ""} ${r.vehiculos?.alias || ""} ${r.tercero_nombre || ""} ${r.proveedores?.nombre || ""} ${r.observacion || ""}`.toLowerCase().includes(search.toLowerCase())) return false;
       return true;
     });
   }, [recargas, filterVeh, filterProv, search]);
@@ -108,7 +117,8 @@ export default function RecargasCombustiblePage() {
   }, [filtered]);
 
   async function eliminar(r: Recarga) {
-    if (!confirm(`¿Eliminar recarga del ${fmtFecha(r.fecha)} — ${r.litros} lts?`)) return;
+    const quien = r.tercero_nombre ? `tercero ${r.tercero_nombre}` : `${r.vehiculos?.alias || r.vehiculos?.chapa}`;
+    if (!confirm(`¿Eliminar recarga del ${fmtFecha(r.fecha)} — ${r.litros} lts (${quien})?`)) return;
     await supabase.from("recargas_combustible").delete().eq("id", r.id);
     loadData();
   }
@@ -182,6 +192,7 @@ export default function RecargasCombustiblePage() {
           className="px-3 py-2 bg-white border border-teus-border_light rounded-lg text-sm focus:border-teus-accent outline-none">
           <option value="todos">Todos los vehículos</option>
           {vehiculos.map(v => <option key={v.id} value={v.id}>{v.alias || v.chapa} ({v.chapa})</option>)}
+          <option value="terceros">👤 Solo terceros</option>
         </select>
         <select value={filterProv} onChange={(e) => setFilterProv(e.target.value)}
           className="px-3 py-2 bg-white border border-teus-border_light rounded-lg text-sm focus:border-teus-accent outline-none">
@@ -210,7 +221,7 @@ export default function RecargasCombustiblePage() {
             <thead className="bg-teus-bg_soft text-xs uppercase text-teus-text_muted">
               <tr>
                 <th className="text-left px-4 py-3">Fecha</th>
-                <th className="text-left px-4 py-3">Vehículo</th>
+                <th className="text-left px-4 py-3">Vehículo / Tercero</th>
                 <th className="text-left px-4 py-3">Proveedor</th>
                 <th className="text-right px-4 py-3">Litros</th>
                 <th className="text-right px-4 py-3">Gs/L</th>
@@ -224,8 +235,17 @@ export default function RecargasCombustiblePage() {
                 <tr key={r.id} className="border-t border-teus-border_light hover:bg-teus-bg_soft/50">
                   <td className="px-4 py-3 font-medium">{fmtFecha(r.fecha)}</td>
                   <td className="px-4 py-3">
-                    <div className="font-semibold text-teus-text_dark">{r.vehiculos?.alias || r.vehiculos?.chapa}</div>
-                    <div className="text-xs text-teus-text_soft font-mono">{r.vehiculos?.chapa}</div>
+                    {r.tercero_nombre ? (
+                      <div className="flex items-center gap-1">
+                        <span className="font-semibold text-teus-text_dark">👤 {r.tercero_nombre}</span>
+                        <span className="text-[9px] bg-gray-200 text-gray-700 px-1 py-0.5 rounded font-bold">TERCERO</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="font-semibold text-teus-text_dark">{r.vehiculos?.alias || r.vehiculos?.chapa}</div>
+                        <div className="text-xs text-teus-text_soft font-mono">{r.vehiculos?.chapa}</div>
+                      </>
+                    )}
                   </td>
                   <td className="px-4 py-3">{r.proveedores?.nombre || "-"}</td>
                   <td className="px-4 py-3 text-right font-mono">{Number(r.litros).toLocaleString("es-PY")}</td>
@@ -269,7 +289,11 @@ function RecargaModal({ recarga, vehiculos, proveedores, onClose }: {
   const supabase = createClient();
   const [form, setForm] = useState({
     fecha: recarga?.fecha?.split("T")[0] || new Date().toISOString().slice(0, 10),
-    vehiculo_id: recarga?.vehiculo_id || "",
+    // Si la recarga tiene tercero_nombre, seleccionamos el sentinel
+    vehiculo_id: recarga?.tercero_nombre
+      ? TERCERO_SENTINEL
+      : (recarga?.vehiculo_id || ""),
+    tercero_nombre: recarga?.tercero_nombre || "",
     proveedor_id: recarga?.proveedor_id || "",
     litros: recarga?.litros?.toString() || "",
     gs_por_litro: recarga?.gs_por_litro?.toString() || "",
@@ -277,6 +301,17 @@ function RecargaModal({ recarga, vehiculos, proveedores, onClose }: {
   });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const esTercero = form.vehiculo_id === TERCERO_SENTINEL;
+
+  function onVehiculoChange(id: string) {
+    if (id === TERCERO_SENTINEL) {
+      setForm(f => ({ ...f, vehiculo_id: id }));
+    } else {
+      // Si vuelve a un vehículo propio, limpiamos tercero_nombre
+      setForm(f => ({ ...f, vehiculo_id: id, tercero_nombre: "" }));
+    }
+  }
 
   function onProveedorChange(id: string) {
     const p = proveedores.find(x => x.id === id);
@@ -287,10 +322,16 @@ function RecargaModal({ recarga, vehiculos, proveedores, onClose }: {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+
+    // Validaciones
+    if (!form.vehiculo_id) { setErr("Elegí un vehículo o 'Otros (tercero)'"); return; }
+    if (esTercero && !form.tercero_nombre.trim()) { setErr("Ingresá el nombre del tercero/fletero"); return; }
+
     setSaving(true); setErr(null);
     const payload = {
       fecha: form.fecha,
-      vehiculo_id: form.vehiculo_id,
+      vehiculo_id: esTercero ? null : form.vehiculo_id,
+      tercero_nombre: esTercero ? form.tercero_nombre.trim() : null,
       proveedor_id: form.proveedor_id,
       litros: parseFloat(form.litros),
       gs_por_litro: parseFloat(form.gs_por_litro),
@@ -322,13 +363,28 @@ function RecargaModal({ recarga, vehiculos, proveedores, onClose }: {
             </div>
             <div>
               <label className="text-xs font-semibold text-teus-text_muted uppercase">Vehículo *</label>
-              <select required value={form.vehiculo_id} onChange={(e) => setForm({ ...form, vehiculo_id: e.target.value })}
+              <select required value={form.vehiculo_id} onChange={(e) => onVehiculoChange(e.target.value)}
                 className="w-full mt-1 px-3 py-2 border border-teus-border_light rounded-lg text-sm focus:border-teus-accent outline-none">
                 <option value="">— Elegir —</option>
                 {vehiculos.map(v => <option key={v.id} value={v.id}>{v.alias || v.chapa} ({v.chapa})</option>)}
+                <option value={TERCERO_SENTINEL}>👤 Otros (equipo de tercero)</option>
               </select>
             </div>
           </div>
+
+          {/* Campo tercero: solo cuando se eligió "Otros" */}
+          {esTercero && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
+              <label className="text-xs font-bold text-amber-900 uppercase">Nombre del tercero / fletero *</label>
+              <input type="text" value={form.tercero_nombre}
+                onChange={(e) => setForm({ ...form, tercero_nombre: e.target.value })}
+                placeholder="Ej: Juan Pérez · Transportes López · Chapa AAA123"
+                className="w-full mt-1 px-3 py-2 border border-amber-300 rounded-lg text-sm focus:border-amber-500 outline-none bg-white" />
+              <p className="text-[10px] text-amber-800 mt-1.5">
+                Esta recarga NO se asignará a ningún vehículo propio. Lo arreglás después con el tercero.
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="text-xs font-semibold text-teus-text_muted uppercase">Proveedor *</label>
