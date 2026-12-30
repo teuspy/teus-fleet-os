@@ -36,7 +36,7 @@ export default function RecargasCombustiblePage() {
   const supabase = createClient();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [month, setMonth] = useState(now.getMonth() + 1); // 0 = Todo el año
 
   const [recargas, setRecargas] = useState<Recarga[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
@@ -48,12 +48,24 @@ export default function RecargasCombustiblePage() {
   const [filterProv, setFilterProv] = useState<string>("todos");
   const [search, setSearch] = useState("");
 
+  const esAnio = month === 0;
+  const periodoLabel = esAnio ? `Año ${year}` : `${MESES[month - 1]} ${year}`;
+  const periodoCorto = esAnio ? "del año" : "del mes";
+
   async function loadData() {
     setLoading(true);
-    const desde = `${year}-${String(month).padStart(2, "0")}-01`;
-    const hastaMes = month === 12 ? 1 : month + 1;
-    const hastaAnio = month === 12 ? year + 1 : year;
-    const hasta = `${hastaAnio}-${String(hastaMes).padStart(2, "0")}-01`;
+
+    let desde: string;
+    let hasta: string;
+    if (esAnio) {
+      desde = `${year}-01-01`;
+      hasta = `${year + 1}-01-01`;
+    } else {
+      desde = `${year}-${String(month).padStart(2, "0")}-01`;
+      const hastaMes = month === 12 ? 1 : month + 1;
+      const hastaAnio = month === 12 ? year + 1 : year;
+      hasta = `${hastaAnio}-${String(hastaMes).padStart(2, "0")}-01`;
+    }
 
     const [rec, vehs, provs] = await Promise.all([
       supabase.from("recargas_combustible")
@@ -123,13 +135,13 @@ export default function RecargasCombustiblePage() {
       <div className="grid grid-cols-3 gap-3 mb-6">
         <div className="bg-teus-card_light border border-teus-border_light rounded-xl p-4 shadow-card">
           <div className="text-xs font-semibold uppercase text-teus-text_muted tracking-wider flex items-center gap-2">
-            <Fuel className="w-4 h-4" /> Total litros del mes
+            <Fuel className="w-4 h-4" /> Total litros {periodoCorto}
           </div>
           <div className="text-3xl font-black mt-2 text-teus-text_dark">{totales.totalLitros.toLocaleString("es-PY")} <span className="text-sm text-teus-text_soft">lts</span></div>
         </div>
         <div className="bg-teus-card_light border border-teus-border_light rounded-xl p-4 shadow-card">
           <div className="text-xs font-semibold uppercase text-teus-text_muted tracking-wider flex items-center gap-2">
-            <TrendingUp className="w-4 h-4" /> Monto total del mes
+            <TrendingUp className="w-4 h-4" /> Monto total {periodoCorto}
           </div>
           <div className="text-3xl font-black mt-2 text-teus-accent">{fmtGs(totales.totalMonto)}</div>
         </div>
@@ -143,7 +155,7 @@ export default function RecargasCombustiblePage() {
 
       {Object.keys(totales.porProveedor).length > 0 && (
         <div className="bg-teus-card_light border border-teus-border_light rounded-xl p-4 mb-6 shadow-card">
-          <div className="text-sm font-bold mb-3 text-teus-text_dark">📊 Por proveedor este mes (para conciliar)</div>
+          <div className="text-sm font-bold mb-3 text-teus-text_dark">📊 Por proveedor {esAnio ? "este año" : "este mes"} (para conciliar)</div>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             {Object.entries(totales.porProveedor).map(([id, p]) => (
               <div key={id} className="bg-teus-bg_soft rounded-lg p-3 border border-teus-border_light">
@@ -159,6 +171,7 @@ export default function RecargasCombustiblePage() {
       <div className="bg-teus-card_light border border-teus-border_light rounded-xl p-4 mb-4 flex flex-wrap items-center gap-3 shadow-card">
         <select value={month} onChange={(e) => setMonth(Number(e.target.value))}
           className="px-3 py-2 bg-white border border-teus-border_light rounded-lg text-sm focus:border-teus-accent outline-none">
+          <option value={0}>Todo el año</option>
           {MESES.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
         </select>
         <select value={year} onChange={(e) => setYear(Number(e.target.value))}
@@ -190,7 +203,7 @@ export default function RecargasCombustiblePage() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="p-12 text-center text-teus-text_muted">
-            No hay recargas en este período. Registrá la primera con el botón de arriba.
+            No hay recargas en {periodoLabel}. Registrá la primera con el botón de arriba.
           </div>
         ) : (
           <table className="w-full text-sm">
