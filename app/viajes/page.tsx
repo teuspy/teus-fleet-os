@@ -108,7 +108,7 @@ export default function ViajesPage() {
   const { isAdmin, isCoordinador, loading: loadingRol } = useUserRole();
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [month, setMonth] = useState(now.getMonth() + 1); // 0 = Todo el año
   const [viajes, setViajes] = useState<Viaje[]>([]);
   const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
   const [choferes, setChoferes] = useState<Chofer[]>([]);
@@ -123,10 +123,18 @@ export default function ViajesPage() {
   const [search, setSearch] = useState("");
   const [filterEquipo, setFilterEquipo] = useState<string>("");
   const [filterEstado, setFilterEstado] = useState<string>("");
+
+  // Etiqueta del período para mostrar en labels
+  const esAnio = month === 0;
+  const periodoLabel = esAnio ? `Año ${year}` : `${MESES_ES[month - 1]} ${year}`;
   async function loadData() {
     setLoading(true);
-    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
-    const endDate = new Date(year, month, 0).toISOString().split("T")[0];
+    const startDate = esAnio
+      ? `${year}-01-01`
+      : `${year}-${String(month).padStart(2, "0")}-01`;
+    const endDate = esAnio
+      ? `${year}-12-31`
+      : new Date(year, month, 0).toISOString().split("T")[0];
     const [
       { data: viajesData },
       { data: vehData },
@@ -320,6 +328,7 @@ export default function ViajesPage() {
           Período:
         </div>
         <select value={month} onChange={(e) => setMonth(+e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20 font-semibold">
+          <option value={0}>Todo el año</option>
           {MESES_ES.map((m, i) => <option key={i} value={i+1}>{m}</option>)}
         </select>
         <select value={year} onChange={(e) => setYear(+e.target.value)} className="bg-white border border-teus-border_light rounded-lg px-3 py-2 text-sm text-teus-text_dark focus:outline-none focus:border-teus-accent focus:ring-2 focus:ring-teus-accent/20 font-semibold">
@@ -347,10 +356,10 @@ export default function ViajesPage() {
         </div>
       </div>
       <div className={`grid gap-4 mb-4 ${isAdmin ? "grid-cols-4" : "grid-cols-2"}`}>
-        <KpiCard label="Viajes" value={totales.totalViajes.toString()} icon={ClipboardList} sub={`${MESES_ES[month-1]} ${year}`} />
+        <KpiCard label="Viajes" value={totales.totalViajes.toString()} icon={ClipboardList} sub={periodoLabel} />
         {isAdmin && <KpiCard label="Facturación" value={fmtGsShort(totales.facturacion)} icon={DollarSign} sub={fmtGs(totales.facturacion)} />}
         {isAdmin && <KpiCard label="Utilidad Bruta" value={fmtGsShort(totales.utilidadBruta)} icon={TrendingUp} sub={`${totales.facturacion ? ((totales.utilidadBruta/totales.facturacion)*100).toFixed(1) : 0}% margen`} />}
-        <KpiCard label="Km recorridos" value={totales.kmTotal.toLocaleString("es-PY")} icon={MapPin} sub="Total del mes" />
+        <KpiCard label="Km recorridos" value={totales.kmTotal.toLocaleString("es-PY")} icon={MapPin} sub={esAnio ? "Total del año" : "Total del mes"} />
       </div>
       <div className="bg-teus-card_light border border-teus-border_light rounded-xl overflow-hidden shadow-card">
         {loading ? (
@@ -363,7 +372,7 @@ export default function ViajesPage() {
             <Truck className="w-12 h-12 text-teus-text_soft mx-auto mb-3" />
             <div className="text-teus-text_muted text-sm mb-4">
               {viajes.length === 0
-                ? `Aún no hay viajes cargados para ${MESES_ES[month-1]} ${year}`
+                ? `Aún no hay viajes cargados para ${periodoLabel}`
                 : "No hay viajes que coincidan con los filtros"}
             </div>
             {viajes.length === 0 && (
@@ -493,7 +502,7 @@ export default function ViajesPage() {
         )}
       </div>
       <div className="text-xs text-teus-text_soft mt-4 px-1 flex items-center gap-3 flex-wrap">
-        <span>Mostrando {filtered.length} viaje{filtered.length !== 1 ? "s" : ""} · {MESES_ES[month-1]} {year}</span>
+        <span>Mostrando {filtered.length} viaje{filtered.length !== 1 ? "s" : ""} · {periodoLabel}</span>
         <span className="inline-flex items-center gap-1 text-[10px] text-teus-text_muted">
           <span className="inline-block px-1.5 py-0.5 bg-blue-100 text-blue-800 border border-blue-300 rounded-full font-bold">HR-xxx</span>
           = hoja de ruta vinculada
